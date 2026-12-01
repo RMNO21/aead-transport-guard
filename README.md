@@ -6,6 +6,11 @@
 
 **AEAD-TransportGuard** implements and benchmarks RFC-grounded defenses against replay floods, unauthenticated window-shift denial of service, 96-bit nonce truncation/reuse, and handshake cipher-suite downgrades over encrypted datagram transports.
 
+
+<p align="center">
+  <img src="assets/architecture.svg" alt="AEAD-TransportGuard Architecture &amp; Benchmarks" width="92%" />
+</p>
+
 ## 🏗️ Architecture
 
 - **Synthetic Datagram Stress Generator (`src/aead_transport_guard/red_engine/`)**:
