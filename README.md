@@ -7,9 +7,12 @@
 **AEAD-TransportGuard** implements and benchmarks RFC-grounded defenses against replay floods, unauthenticated window-shift denial of service, 96-bit nonce truncation/reuse, and handshake cipher-suite downgrades over encrypted datagram transports.
 
 
-<p align="center">
-  <img src="assets/architecture.svg" alt="AEAD-TransportGuard Architecture &amp; Benchmarks" width="92%" />
-</p>
+```mermaid
+flowchart LR
+    A[Datagram Adversary<br/>80% Replay / Tamper / Downgrade] --> B[O&#40;1&#41; Pre-AEAD Replay Window<br/>RFC 6479 Bitmask]
+    B --> C[Transcript Downgrade Check<br/>RFC 8446 §4.1.3]
+    C --> D[HKDF-SHA256 Epoch AEAD<br/>277.5 MiB/s ChaCha20-Poly1305]
+```
 
 ## 🏗️ Architecture
 
