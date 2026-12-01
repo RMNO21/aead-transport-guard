@@ -1,0 +1,137 @@
+"""
+Domain models, wire-framing schemas, and telemetry records for AEAD-TransportGuard.
+"""
+
+from __future__ import annotations
+
+import struct
+from dataclasses import dataclass, field
+from enum import Enum, IntEnum
+from typing import Dict, List, Optional
+
+
+PROTOCOL_VERSION_13: int = 0x0304  # TLS/DTLS 1.3 wire version marker
+LEGACY_DOWNGRADE_VERSION: int = 0x0301
+AEAD_TAG_BYTES: int = 16
+NONCE_BYTES: int = 12
+HEADER_STRUCT = struct.Struct("!HHHQ")  # version (2B), cipher_id (2B), epoch (2B), seq_num (8B)
+
+# RFC 8446 Section 4.1.3 downgrade sentinel suffix (8 bytes) placed in ServerHello.random
+DOWNGRADE_SENTINEL_12: bytes = bytes.fromhex("444f574e47524401")
+DOWNGRADE_SENTINEL_11: bytes = bytes.fromhex("444f574e47524400")
+
+
+class CipherSuiteId(IntEnum):
+    """AEAD cipher suite identifiers aligned with IANA / RFC 8446."""
+
+    AES_256_GCM = 0x1302
+    CHACHA20_POLY1305 = 0x1303
+    LEGACY_NULL_DOWNGRADE = 0x0000
+
+
+class DropReason(str, Enum):
+    """Deterministic admission and verification outcomes for encrypted datagrams."""
+
+    ACCEPTED = "ACCEPTED"
+    MALFORMED_FRAME = "MALFORMED_FRAME"
+    UNSUPPORTED_CIPHER = "UNSUPPORTED_CIPHER"
+    REPLAY_DUPLICATE = "REPLAY_DUPLICATE"
+    REPLAY_STALE_WINDOW = "REPLAY_STALE_WINDOW"
+    EPOCH_MISMATCH = "EPOCH_MISMATCH"
+    AEAD_TAG_INVALID = "AEAD_TAG_INVALID"
+    NONCE_REUSE_DETECTED = "NONCE_REUSE_DETECTED"
+    DOWNGRADE_DETECTED = "DOWNGRADE_DETECTED"
+
+
+@dataclass(frozen=True)
+class RecordHeader:
+    """14-byte authenticated datagram record header used directly as AEAD AAD."""
+
+    version: int
+    cipher_id: CipherSuiteId
+    epoch: int
+    seq_num: int
+
+    def pack(self) -> bytes:
+        """Serialize header into 14-byte network-order bytes."""
+        return HEADER_STRUCT.pack(self.version, int(self.cipher_id), self.epoch, self.seq_num)
+
+    @classmethod
+    def unpack(cls, raw: bytes) -> "RecordHeader":
+        """Parse 14-byte network-order header bytes."""
+        if len(raw) < HEADER_STRUCT.size:
+            raise ValueError(f"Header truncated: expected >= {HEADER_STRUCT.size} bytes, got {len(raw)}")
+        version, cipher_raw, epoch, seq_num = HEADER_STRUCT.unpack_from(raw, 0)
+        try:
+            cipher_id = CipherSuiteId(cipher_raw)
+        except ValueError as exc:
+            raise ValueError(f"Unknown cipher suite id: 0x{cipher_raw:04x}") from exc
+        return cls(version=version, cipher_id=cipher_id, epoch=epoch, seq_num=seq_num)
+
+
+@dataclass(frozen=True)
+class HandshakeProposal:
+    """Synthetic handshake proposal used to verify transcript and downgrade invariants."""
+
+    client_version: int
+    offered_ciphers: tuple[CipherSuiteId, ...]
+    server_selected_version: int
+    server_selected_cipher: CipherSuiteId
+    server_random: bytes
+    transcript_mac: bytes
+
+
+@dataclass(frozen=True)
+class VerificationDecision:
+    """Result of evaluating a single inbound encrypted datagram."""
+
+    reason: DropReason
+    accepted: bool
+    epoch: int
+    seq_num: int
+    cipher_id: Optional[CipherSuiteId]
+    plaintext: Optional[bytes] = None
+    aead_invoked: bool = False
+    latency_us: float = 0.0
+
+
+@dataclass
+class DefenseTelemetry:
+    """Cumulative telemetry counters for the stateful transport defense engine."""
+
+    total_packets: int = 0
+    accepted_packets: int = 0
+    rejected_pre_aead_replay: int = 0
+    rejected_stale_window: int = 0
+    rejected_aead_tag: int = 0
+    rejected_epoch_mismatch: int = 0
+    rejected_nonce_reuse: int = 0
+    rejected_malformed: int = 0
+    aead_decrypt_calls: int = 0
+    rekey_events: int = 0
+    latencies_us: List[float] = field(default_factory=list)
+    drop_counts: Dict[str, int] = field(default_factory=dict)
+
+    def record(self, decision: VerificationDecision) -> None:
+        """Update counters from a VerificationDecision."""
+        self.total_packets += 1
+        key = decision.reason.value
+        self.drop_counts[key] = self.drop_counts.get(key, 0) + 1
+        self.latencies_us.append(decision.latency_us)
+        if decision.aead_invoked:
+            self.aead_decrypt_calls += 1
+
+        if decision.accepted:
+            self.accepted_packets += 1
+        elif decision.reason == DropReason.REPLAY_DUPLICATE:
+            self.rejected_pre_aead_replay += 1
+        elif decision.reason == DropReason.REPLAY_STALE_WINDOW:
+            self.rejected_stale_window += 1
+        elif decision.reason == DropReason.AEAD_TAG_INVALID:
+            self.rejected_aead_tag += 1
+        elif decision.reason == DropReason.EPOCH_MISMATCH:
+            self.rejected_epoch_mismatch += 1
+        elif decision.reason == DropReason.NONCE_REUSE_DETECTED:
+            self.rejected_nonce_reuse += 1
+        elif decision.reason in (DropReason.MALFORMED_FRAME, DropReason.UNSUPPORTED_CIPHER):
+            self.rejected_malformed += 1

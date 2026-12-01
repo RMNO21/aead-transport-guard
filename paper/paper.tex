@@ -1,0 +1,66 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{booktabs}
+\usepackage{url}
+
+\begin{document}
+
+\title{Stateful Replay-Window, Nonce-Misuse, and Cipher-Downgrade Defense for Encrypted Datagram Transport}
+
+\author{\IEEEauthorblockN{RMNO21}
+\IEEEauthorblockA{\textit{Network \& Cryptographic Systems Security} \\
+tondroraman83@gmail.com}
+}
+
+\maketitle
+
+\begin{abstract}
+Encrypted datagram protocols rely on Authenticated Encryption with Associated Data (AEAD) ciphers such as ChaCha20-Poly1305 (RFC 8439) and AES-256-GCM (RFC 5116). Without careful state-machine ordering, datagram receivers face CPU amplification under replay floods, window-shift denial of service from forged sequence jumps, and nonce-collision or downgrade hazards. We present \textbf{AEAD-TransportGuard}, pairing a pre-AEAD $O(1)$ bitmask replay filter (RFC 6347) and post-authentication window commits with HKDF-SHA256 epoch rotation (RFC 5869) and RFC 8446 downgrade sentinel verification. On a 16-core Intel Core Ultra 9 285H Linux host, OpenSSL C AEAD throughput reaches 351.2~MiB/s for AES-256-GCM and 277.5~MiB/s for ChaCha20-Poly1305 at 1,400~B MTU, HKDF epoch derivation takes 5.80~$\mu$s, and pre-AEAD filtering cuts processing time by 54.0\% to 65.2\% under 80\% 16~KiB replay floods while isolating all AEAD decrypt calls to legitimate frames.
+\end{abstract}
+
+\begin{IEEEkeywords}
+AEAD, ChaCha20-Poly1305, AES-GCM, Anti-Replay Window, HKDF, Downgrade Defense, Datagram Security.
+\end{IEEEkeywords}
+
+\section{Introduction}
+Unlike stream-oriented TLS~\cite{rescorla2018tls13}, encrypted datagram transports such as DTLS~\cite{rescorla2012dtls} and QUIC~\cite{iyengar2021quic} must enforce packet freshness and ordering explicitly over lossy channels. Invoking AEAD decryption before checking sequence freshness exposes servers to replay CPU exhaustion, while updating the replay window prior to tag verification permits forged sequence-number jumps to lock out legitimate packets.
+
+\textbf{AEAD-TransportGuard} implements a dual stress-simulation and defense pipeline over OpenSSL C primitives~\cite{nir2018chacha20,mcgrew2008interface}, isolating synthetic replay floods, window-shift probes, tag mutations, and downgrade proposals to in-memory frames and \texttt{AF\_UNIX} \texttt{SOCK\_DGRAM} socketpairs.
+
+\section{Protocol Invariants}
+Records carry a 14-byte network-order header (\texttt{!HHHQ}: version, cipher suite, epoch, sequence number) bound as AEAD Associated Data. Each epoch derives a 256-bit key and 96-bit \texttt{static\_iv} via HKDF-SHA256~\cite{krawczyk2010hkdf}. Following RFC 9000 Section 5.3~\cite{iyengar2021quic}, packet nonces are constructed as:
+\begin{equation}
+\text{nonce} = \text{static\_iv} \oplus (\text{epoch}_{16} \parallel \text{0x0000}_{16} \parallel \text{seq\_num}_{64})
+\end{equation}
+Strict 12-byte packing prevents sequence-number truncation during XOR masking. \texttt{SlidingReplayWindow} filters stale ($S_{\max} - s \ge W$) and duplicate sequences before OpenSSL decryption, committing window updates only after tag authentication succeeds. \texttt{TranscriptDowngradeValidator} enforces version pinning, RFC 8446 Section 4.1.3 downgrade sentinel checks, and constant-time HMAC-SHA256 transcript validation.
+
+\section{Empirical Stage 1 Results}
+Benchmarks executed on Linux \texttt{7.0.0-43-generic}, 16-core Intel Core Ultra 9 285H, and Python 3.14.4.
+
+\begin{table}[htbp]
+\caption{OpenSSL C AEAD Throughput (5,000 Iterations)}
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Cipher} & \textbf{Payload} & \textbf{Seal ($\mu$s / MiB/s)} & \textbf{Open ($\mu$s / MiB/s)} \\
+\midrule
+ChaCha20-Poly1305 & 64 B & 4.55 / 13.4 & 4.27 / 14.3 \\
+ChaCha20-Poly1305 & 512 B & 3.91 / 124.9 & 4.55 / 107.3 \\
+ChaCha20-Poly1305 & 1400 B & 4.81 / 277.5 & 5.59 / 239.0 \\
+AES-256-GCM & 64 B & 3.34 / 18.2 & 3.98 / 15.3 \\
+AES-256-GCM & 512 B & 3.51 / 139.1 & 4.11 / 118.9 \\
+AES-256-GCM & 1400 B & 3.80 / 351.2 & 4.57 / 292.3 \\
+\bottomrule
+\end{tabular}
+\label{tab:aead}
+\end{center}
+\end{table}
+
+Under a 5,000-frame workload with 80\% replayed frames (1,000 legitimate, 4,000 replays), pre-AEAD filtering cut total OpenSSL decrypt calls from 5,000 to 1,000, reducing wall-clock processing time by 36.7\% (ChaCha20-Poly1305) and 29.5\% (AES-256-GCM) at 1,400~B MTU, and by 65.2\% and 54.0\% at 16~KiB record sizes. HKDF-SHA256 epoch derivation averaged 5.80~$\mu$s across 2,000 epochs.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

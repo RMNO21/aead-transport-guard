@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aead-transport-guard"
+version = "0.1.0"
+authors = [
+  { name="RMNO21", email="tondroraman83@gmail.com" },
+]
+description = "Stateful Replay-Window, Nonce-Misuse & Cipher-Downgrade Resilience for Encrypted Datagram Transport"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "cryptography>=42.0.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
