@@ -15,6 +15,7 @@ LEGACY_DOWNGRADE_VERSION: int = 0x0301
 AEAD_TAG_BYTES: int = 16
 NONCE_BYTES: int = 12
 HEADER_STRUCT = struct.Struct("!HHHQ")  # version (2B), cipher_id (2B), epoch (2B), seq_num (8B)
+MUX_HEADER_STRUCT = struct.Struct("!I")  # 32-bit Connection/Session ID prefix
 
 # RFC 8446 Section 4.1.3 downgrade sentinel suffix (8 bytes) placed in ServerHello.random
 DOWNGRADE_SENTINEL_12: bytes = bytes.fromhex("444f574e47524401")
@@ -41,6 +42,9 @@ class DropReason(str, Enum):
     AEAD_TAG_INVALID = "AEAD_TAG_INVALID"
     NONCE_REUSE_DETECTED = "NONCE_REUSE_DETECTED"
     DOWNGRADE_DETECTED = "DOWNGRADE_DETECTED"
+    UNKNOWN_PEER = "UNKNOWN_PEER"
+    SESSION_CAPACITY_EXCEEDED = "SESSION_CAPACITY_EXCEEDED"
+    PEER_RATE_LIMITED = "PEER_RATE_LIMITED"
 
 
 @dataclass(frozen=True)
@@ -135,3 +139,80 @@ class DefenseTelemetry:
             self.rejected_nonce_reuse += 1
         elif decision.reason in (DropReason.MALFORMED_FRAME, DropReason.UNSUPPORTED_CIPHER):
             self.rejected_malformed += 1
+
+
+@dataclass(frozen=True)
+class PeerSessionStats:
+    """Snapshot of per-peer session state and telemetry counters."""
+
+    session_id: int
+    cipher_id: CipherSuiteId
+    current_epoch: int
+    highest_seq: int
+    accepted_packets: int
+    rejected_pre_aead: int
+    rejected_aead_tag: int
+    rejected_rate_limited: int
+    rekey_events: int
+    last_active_ns: int
+
+
+@dataclass
+class MultiPeerTelemetry:
+    """Cumulative telemetry counters across all sessions in a MultiPeerSessionTable."""
+
+    total_packets: int = 0
+    accepted_packets: int = 0
+    rejected_unknown_peer: int = 0
+    rejected_capacity_exceeded: int = 0
+    rejected_rate_limited: int = 0
+    rejected_pre_aead: int = 0
+    rejected_aead_tag: int = 0
+    rejected_malformed: int = 0
+    aead_decrypt_calls: int = 0
+    evicted_sessions: int = 0
+    latencies_us: List[float] = field(default_factory=list)
+    drop_counts: Dict[str, int] = field(default_factory=dict)
+
+    def record(self, decision: VerificationDecision) -> None:
+        """Update table-wide counters from a VerificationDecision."""
+        self.total_packets += 1
+        key = decision.reason.value
+        self.drop_counts[key] = self.drop_counts.get(key, 0) + 1
+        self.latencies_us.append(decision.latency_us)
+        if decision.aead_invoked:
+            self.aead_decrypt_calls += 1
+
+        if decision.accepted:
+            self.accepted_packets += 1
+        elif decision.reason == DropReason.UNKNOWN_PEER:
+            self.rejected_unknown_peer += 1
+        elif decision.reason == DropReason.SESSION_CAPACITY_EXCEEDED:
+            self.rejected_capacity_exceeded += 1
+        elif decision.reason == DropReason.PEER_RATE_LIMITED:
+            self.rejected_rate_limited += 1
+        elif decision.reason in (DropReason.REPLAY_DUPLICATE, DropReason.REPLAY_STALE_WINDOW):
+            self.rejected_pre_aead += 1
+        elif decision.reason == DropReason.AEAD_TAG_INVALID:
+            self.rejected_aead_tag += 1
+        elif decision.reason in (DropReason.MALFORMED_FRAME, DropReason.UNSUPPORTED_CIPHER):
+            self.rejected_malformed += 1
+
+
+@dataclass(frozen=True)
+class ReorderSweepMetrics:
+    """Empirical metrics for a single (window_size, jitter_std) reorder sweep trial."""
+
+    window_size: int
+    jitter_std_packets: float
+    burst_loss_prob: float
+    total_legitimate: int
+    accepted_legitimate: int
+    false_stale_drops: int
+    false_stale_rate: float
+    replays_injected: int
+    replays_blocked_pre_aead: int
+    spoofs_injected: int
+    spoofs_rejected: int
+    mean_latency_us: float
+    p99_latency_us: float

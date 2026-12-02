@@ -56,6 +56,7 @@ class EpochKeySchedule:
         master_secret: bytes,
         cipher_id: CipherSuiteId = CipherSuiteId.CHACHA20_POLY1305,
         rekey_threshold: int = 1_000_000,
+        session_context: bytes = b"",
     ):
         if len(master_secret) < 32:
             raise ValueError("master_secret must be at least 32 bytes")
@@ -67,6 +68,7 @@ class EpochKeySchedule:
         self._master_secret = master_secret
         self.cipher_id = cipher_id
         self.rekey_threshold = rekey_threshold
+        self.session_context = session_context
         self._epochs: dict[int, EpochMaterial] = {}
 
     def derive_epoch(self, epoch: int) -> EpochMaterial:
@@ -76,7 +78,11 @@ class EpochKeySchedule:
         if epoch in self._epochs:
             return self._epochs[epoch]
 
-        info = b"aead-transport-guard/epoch/" + struct.pack("!HH", int(self.cipher_id), epoch)
+        info = (
+            b"aead-transport-guard/epoch/"
+            + struct.pack("!HH", int(self.cipher_id), epoch)
+            + self.session_context
+        )
         salt = b"aead-transport-guard-hkdf-v1"
         okm = HKDF(
             algorithm=hashes.SHA256(),

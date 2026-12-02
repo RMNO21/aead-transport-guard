@@ -7,7 +7,10 @@ from aead_transport_guard.models import (
     DefenseTelemetry,
     DropReason,
     HandshakeProposal,
+    MultiPeerTelemetry,
+    PeerSessionStats,
     RecordHeader,
+    ReorderSweepMetrics,
     VerificationDecision,
 )
 
@@ -16,6 +19,9 @@ __all__ = [
     "DefenseTelemetry",
     "DropReason",
     "HandshakeProposal",
+    "MultiPeerTelemetry",
+    "PeerSessionStats",
     "RecordHeader",
+    "ReorderSweepMetrics",
     "VerificationDecision",
 ]
