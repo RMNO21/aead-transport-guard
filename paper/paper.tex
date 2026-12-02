@@ -17,27 +17,29 @@ tondroraman83@gmail.com}
 \maketitle
 
 \begin{abstract}
-Encrypted datagram protocols rely on Authenticated Encryption with Associated Data (AEAD) ciphers such as ChaCha20-Poly1305 (RFC 8439) and AES-256-GCM (RFC 5116). Without careful state-machine ordering, datagram receivers face CPU amplification under replay floods, window-shift denial of service from forged sequence jumps, and nonce-collision or downgrade hazards. We present \textbf{AEAD-TransportGuard}, pairing a pre-AEAD $O(1)$ bitmask replay filter (RFC 6347) and post-authentication window commits with HKDF-SHA256 epoch rotation (RFC 5869) and RFC 8446 downgrade sentinel verification. On a 16-core Intel Core Ultra 9 285H Linux host, OpenSSL C AEAD throughput reaches 351.2~MiB/s for AES-256-GCM and 277.5~MiB/s for ChaCha20-Poly1305 at 1,400~B MTU, HKDF epoch derivation takes 5.80~$\mu$s, and pre-AEAD filtering cuts processing time by 54.0\% to 65.2\% under 80\% 16~KiB replay floods while isolating all AEAD decrypt calls to legitimate frames.
+Encrypted datagram protocols rely on Authenticated Encryption with Associated Data (AEAD) ciphers such as ChaCha20-Poly1305 (RFC 8439) and AES-256-GCM (RFC 5116). Without careful state-machine ordering, datagram receivers face CPU amplification under replay floods, window-shift denial of service from forged sequence jumps, and nonce-collision or downgrade hazards. We present \textbf{AEAD-TransportGuard}, pairing a pre-AEAD $O(1)$ bitmask replay filter (RFC 6347) and post-authentication window commits with HKDF-SHA256 epoch rotation (RFC 5869), RFC 8446 downgrade sentinel verification, and Connection-ID (RFC 9146) multi-peer isolation. On a 16-core Intel Core Ultra 9 285H Linux host, OpenSSL C AEAD throughput reaches 351.2~MiB/s for AES-256-GCM and 277.5~MiB/s for ChaCha20-Poly1305 at 1,400~B MTU, HKDF epoch derivation takes 5.80~$\mu$s, and pre-AEAD filtering cuts processing time by 54.0\% to 65.2\% under 80\% 16~KiB replay floods. Across 2,000-frame Gaussian jitter sweeps ($\sigma = 24$ packets), windows with $W \ge 128$ preserve 100\% of reordered traffic (0.00\% false stale drops vs.\ 16.42\% at $W=64$), while per-peer invalid-tag circuit breaking cuts forged high-sequence flood wall time by 60.2\% and eliminates 99.6\% of wasted AEAD calls.
 \end{abstract}
 
 \begin{IEEEkeywords}
-AEAD, ChaCha20-Poly1305, AES-GCM, Anti-Replay Window, HKDF, Downgrade Defense, Datagram Security.
+AEAD, ChaCha20-Poly1305, AES-GCM, Anti-Replay Window, HKDF, Downgrade Defense, Connection ID, Datagram Security.
 \end{IEEEkeywords}
 
 \section{Introduction}
 Unlike stream-oriented TLS~\cite{rescorla2018tls13}, encrypted datagram transports such as DTLS~\cite{rescorla2012dtls} and QUIC~\cite{iyengar2021quic} must enforce packet freshness and ordering explicitly over lossy channels. Invoking AEAD decryption before checking sequence freshness exposes servers to replay CPU exhaustion, while updating the replay window prior to tag verification permits forged sequence-number jumps to lock out legitimate packets.
 
-\textbf{AEAD-TransportGuard} implements a dual stress-simulation and defense pipeline over OpenSSL C primitives~\cite{nir2018chacha20,mcgrew2008interface}, isolating synthetic replay floods, window-shift probes, tag mutations, and downgrade proposals to in-memory frames and \texttt{AF\_UNIX} \texttt{SOCK\_DGRAM} socketpairs.
+Multi-peer endpoints face an additional vector: forged high-sequence floods. Unauthenticated datagrams carrying sequence numbers above the receiver watermark bypass $O(1)$ replay filters and force OpenSSL authentication work. \textbf{AEAD-TransportGuard} isolates both single-stream and multiplexed attacks across \texttt{red\_engine} (stress generators, Gaussian reorder-jitter channels, and isolated \texttt{AF\_UNIX}/\texttt{127.0.0.1} UDP harnesses) and \texttt{blue\_engine} over OpenSSL C primitives~\cite{nir2018chacha20,mcgrew2008interface}.
 
-\section{Protocol Invariants}
+\section{Protocol Invariants \& Multi-Peer Architecture}
 Records carry a 14-byte network-order header (\texttt{!HHHQ}: version, cipher suite, epoch, sequence number) bound as AEAD Associated Data. Each epoch derives a 256-bit key and 96-bit \texttt{static\_iv} via HKDF-SHA256~\cite{krawczyk2010hkdf}. Following RFC 9000 Section 5.3~\cite{iyengar2021quic}, packet nonces are constructed as:
 \begin{equation}
 \text{nonce} = \text{static\_iv} \oplus (\text{epoch}_{16} \parallel \text{0x0000}_{16} \parallel \text{seq\_num}_{64})
 \end{equation}
 Strict 12-byte packing prevents sequence-number truncation during XOR masking. \texttt{SlidingReplayWindow} filters stale ($S_{\max} - s \ge W$) and duplicate sequences before OpenSSL decryption, committing window updates only after tag authentication succeeds. \texttt{TranscriptDowngradeValidator} enforces version pinning, RFC 8446 Section 4.1.3 downgrade sentinel checks, and constant-time HMAC-SHA256 transcript validation.
 
-\section{Empirical Stage 1 Results}
-Benchmarks executed on Linux \texttt{7.0.0-43-generic}, 16-core Intel Core Ultra 9 285H, and Python 3.14.4.
+For multiplexed peers, \texttt{MultiPeerSessionTable} prepends a 4-byte Connection ID (\texttt{!I}) aligned with RFC 9146~\cite{rescorla2022cid} and appends it to the HKDF-SHA256 \texttt{info} label, guaranteeing cross-session cryptographic isolation. Bounded table capacity is maintained via $O(1)$ \texttt{OrderedDict} LRU eviction or strict rejection alongside idle-TTL expiration. Each peer also maintains a monotonic nanosecond invalid-tag \texttt{TokenBucketLimiter} that short-circuits forged high-sequence floods with \texttt{PEER\_RATE\_LIMITED} prior to OpenSSL decryption without affecting pre-AEAD replay accounting.
+
+\section{Empirical Evaluation}
+Benchmarks executed on Linux \texttt{7.0.0-43-generic}, 16-core Intel Core Ultra 9 285H, and Python 3.14.4 using OpenSSL C bindings.
 
 \begin{table}[htbp]
 \caption{OpenSSL C AEAD Throughput (5,000 Iterations)}
@@ -59,6 +61,27 @@ AES-256-GCM & 1400 B & 3.80 / 351.2 & 4.57 / 292.3 \\
 \end{table}
 
 Under a 5,000-frame workload with 80\% replayed frames (1,000 legitimate, 4,000 replays), pre-AEAD filtering cut total OpenSSL decrypt calls from 5,000 to 1,000, reducing wall-clock processing time by 36.7\% (ChaCha20-Poly1305) and 29.5\% (AES-256-GCM) at 1,400~B MTU, and by 65.2\% and 54.0\% at 16~KiB record sizes. HKDF-SHA256 epoch derivation averaged 5.80~$\mu$s across 2,000 epochs.
+
+\begin{table}[htbp]
+\caption{False Stale Drop Rate vs.\ Jitter $\sigma$ (2,000 Frames, 2\% Loss)}
+\begin{center}
+\begin{tabular}{ccccc}
+\toprule
+\textbf{Jitter $\sigma$} & \textbf{$W=16$} & \textbf{$W=32$} & \textbf{$W=64$} & \textbf{$W \ge 128$} \\
+\midrule
+2.0 pkts & 0.00\% & 0.00\% & 0.00\% & 0.00\% \\
+6.0 pkts & 7.64\% & 0.00\% & 0.00\% & 0.00\% \\
+12.0 pkts & 47.56\% & 11.12\% & 0.05\% & 0.00\% \\
+24.0 pkts & 77.13\% & 56.81\% & 16.42\% & 0.00\% \\
+\bottomrule
+\end{tabular}
+\label{tab:reorder}
+\end{center}
+\end{table}
+
+Table~\ref{tab:reorder} confirms that undersized replay windows ($W \le 64$) drop 16.42\% to 77.13\% of legitimate out-of-order packets when $\sigma=24$ packets, whereas $W \ge 128$ yields 0.00\% false stale drops (5.38~$\mu$s mean latency) while blocking 474/474 (100\%) duplicate replays pre-AEAD.
+
+Over isolated kernel sockets at 1,400~B MTU with 20\% replays, single-peer throughput reached 46,799.2~fps (49.99~MiB/s, P99 23.39~$\mu$s) on \texttt{af\_unix\_dgram} and 27,379.7~fps (29.24~MiB/s, P99 46.67~$\mu$s) on \texttt{loopback\_udp} using AES-256-GCM. Scaling to 8--64 concurrent receiver threads stabilized aggregate throughput at 8,205--10,779~fps (P50 22.88--32.78~$\mu$s, P99 195.65--223.98~$\mu$s) due to shared Python \texttt{RLock} contention. Finally, against 4,000 forged high-sequence frames mixed with 1,000 legitimate frames, enabling the invalid-tag circuit breaker (\texttt{burst=16}, \texttt{rps=20.0}) dropped 3,984/4,000 forged packets pre-AEAD, cutting total wall time by 60.2\% (93.99~ms to 37.40~ms) and lowering legitimate P99 latency from 21.97~$\mu$s to 17.87~$\mu$s.
 
 \bibliographystyle{IEEEtran}
 \bibliography{references}
