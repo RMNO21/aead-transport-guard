@@ -6,7 +6,7 @@
 ---
 
 ## Abstract
-Encrypted datagram protocols rely on Authenticated Encryption with Associated Data (AEAD) ciphers such as `ChaCha20-Poly1305` (RFC 8439) and `AES-256-GCM` (RFC 5116). Without stateful packet admission ordering, datagram receivers remain vulnerable to three structural failures: CPU amplification from unauthenticated replay floods, silent window-shift denial of service from forged high sequence numbers, and catastrophic confidentiality loss under 96-bit nonce truncation or cipher-suite downgrade tampering. We present **AEAD-TransportGuard**, a dual stress-simulation and stateful defense framework built over OpenSSL C primitives. By pairing a pre-AEAD $O(1)$ bitmask filter (RFC 6347), strict post-authentication window commits, HKDF-SHA256 epoch key rotation (RFC 5869), RFC 8446 downgrade sentinel verification, and Connection-ID (RFC 9146) multi-peer rate isolation, our defense engine blocks 100% of replayed frames prior to decryption. Empirical evaluation on a 16-core Intel Core Ultra 9 285H Linux host demonstrates 351.2 MiB/s `AES-256-GCM` seal throughput (277.5 MiB/s for `ChaCha20-Poly1305`), 5.80 $\mu$s HKDF epoch derivation, 54.0% to 65.2% processing-time reductions under 80% 16 KiB replay floods, and a 60.2% wall-time cut (99.6% fewer forged-tag OpenSSL calls) via per-peer invalid-tag circuit breaking.
+Encrypted datagram protocols rely on Authenticated Encryption with Associated Data (AEAD) ciphers such as `ChaCha20-Poly1305` (RFC 8439) and `AES-256-GCM` (RFC 5116). Without stateful packet admission ordering and forward-secure key evolution, datagram receivers remain vulnerable to four structural failures: CPU amplification from unauthenticated replay floods, silent window-shift denial of service from forged high sequence numbers, catastrophic confidentiality loss under 96-bit nonce truncation or cipher-suite downgrade tampering, and permanent session exposure following static chain-key compromise. We present **AEAD-TransportGuard**, a dual stress-simulation and stateful defense framework built over OpenSSL C primitives. By pairing a pre-AEAD $O(1)$ bitmask filter (RFC 6347), strict post-authentication window commits, HKDF-SHA256 epoch key rotation (RFC 5869), RFC 8446 downgrade sentinel verification, Connection-ID (RFC 9146) multi-peer rate isolation, and an ephemeral X25519 Post-Compromise Security (PCS) ratchet with RFC 7748 low-order point rejection, our defense engine blocks 100% of replayed frames prior to decryption and restores confidentiality after memory compromise. Empirical evaluation on a 16-core Intel Core Ultra 9 285H Linux host demonstrates 351.2 MiB/s `AES-256-GCM` seal throughput (277.5 MiB/s for `ChaCha20-Poly1305`), 5.80 $\mu$s HKDF epoch derivation, 54.0% to 65.2% processing-time reductions under 80% 16 KiB replay floods, a 60.2% wall-time cut via per-peer invalid-tag circuit breaking, and 78.9% CPU savings (273.13 $\mu$s mutual X25519 handshake, +0.18% amortized PCS rekey overhead per 10,000 packets) under 85% control-plane rekey floods.
 
 ---
 
@@ -15,9 +15,9 @@ Datagram security layers operate over unreliable UDP or IPC channels where packe
 
 Multi-tenant datagram endpoints introduce a second vulnerability class: forged high-sequence floods. When an attacker crafts datagrams with sequence numbers above `highest_seq` and random authentication tags, every frame bypasses the pre-AEAD replay bitmask and forces an OpenSSL decryption attempt. Without per-session isolation and invalid-tag throttling, a single noisy Connection ID can saturate shared receiver threads.
 
-**AEAD-TransportGuard** addresses both single-stream and multi-peer failure modes across two tightly coupled modules:
-1. **Synthetic Wire-Frame & Impairment Generator (`red_engine`)**: Produces reproducible replay floods, stochastic Gaussian reorder-jitter streams, unauthenticated window-shift probes, tag mutations, and handshake downgrade proposals inside memory buffers, `AF_UNIX` `SOCK_DGRAM` socketpairs, and isolated `127.0.0.1` loopback UDP channels.
-2. **Stateful AEAD & Multi-Peer Defense Engine (`blue_engine`)**: Implements `EpochKeySchedule` (HKDF-SHA256), `AeadRecordCodec` (RFC 8439 / RFC 5116), `SlidingReplayWindow` (RFC 6347), `TranscriptDowngradeValidator` (RFC 8446), `TransportDefenseEngine`, and `MultiPeerSessionTable` with LRU eviction and invalid-tag token buckets.
+**AEAD-TransportGuard** addresses single-stream, multiplexed, and key-evolution failure modes across two tightly coupled modules:
+1. **Synthetic Wire-Frame & Impairment Generator (`red_engine`)**: Produces reproducible replay floods, stochastic Gaussian reorder-jitter streams, unauthenticated window-shift probes, tag mutations, handshake downgrade proposals, Curve25519 small-subgroup probes, state-compromise FS/PCS audits, and 85% control-plane rekey floods inside memory buffers, `AF_UNIX` `SOCK_DGRAM` socketpairs, and isolated `127.0.0.1` loopback UDP channels.
+2. **Stateful AEAD & Multi-Peer Defense Engine (`blue_engine`)**: Implements `EpochKeySchedule` (HKDF-SHA256), `AeadRecordCodec` (RFC 8439 / RFC 5116), `SlidingReplayWindow` (RFC 6347), `TranscriptDowngradeValidator` (RFC 8446), `TransportDefenseEngine`, `MultiPeerSessionTable` with LRU eviction and invalid-tag token buckets, and `X25519KeyExchange` / `RatchetEpochSchedule` / `PcsRekeyManager` for forward-secure and post-compromise-secure key rotation.
 
 ---
 
@@ -40,6 +40,13 @@ Crucially, `window.commit(s)` executes only after OpenSSL returns a valid plaint
 
 ### 2.4 Handshake Transcript & Downgrade Guard
 `TranscriptDowngradeValidator` enforces version `0x0304` pinning, AEAD allowlisting, RFC 8446 Section 4.1.3 `ServerHello.random` downgrade sentinel rejection, and constant-time HMAC-SHA256 transcript verification.
+
+### 2.5 Ephemeral X25519 Key Exchange, FS Key Purging & PCS Ratcheting
+Static master secrets and symmetric-only HKDF schedules fail two critical security properties under endpoint memory compromise: **Forward Secrecy (FS)** when historical epoch keys remain cached, and **Post-Compromise Security (PCS)** when an attacker steals the active chaining key $CK_e$ and deterministically derives all future epochs $e' > e$.
+
+`X25519KeyExchange` establishes initial session keys via Curve25519 (RFC 7748) bound to `session_id`, cipher selection, and peer nonces. Prior to scalar multiplication, `validate_x25519_public_bytes` masks bit 255 and rejects canonical and non-canonical RFC 7748 Section 6.1 small-subgroup points; post-exchange, `hmac.compare_digest` rejects all-zero shared secrets (`LOW_ORDER_KEY_REJECTED`). `RatchetEpochSchedule` advances a one-way HKDF-SHA256 chaining key and purges expired keys beyond `grace_epochs` (`FORWARD_SECRECY_KEY_PURGED`). Periodically or on demand, `PcsRekeyManager` executes an asymmetric X25519 ratchet:
+$$CK_{e+1}' = \text{HKDF-Extract}(\text{salt}=CK_e,\ \text{ikm}=X25519(\text{sk}_{\text{local}}', \text{pk}_{\text{peer}}'))$$
+Because $X25519(\cdot)$ injects fresh ephemeral Diffie-Hellman entropy unknown to an adversary holding only $CK_e$, confidentiality recovers immediately at epoch $e+1$. To block Curve25519 CPU exhaustion (~54.5 $\mu$s per ECDH vs. ~4 $\mu$s per AEAD), `PcsRekeyManager` validates `session_id`, monotonic `target_epoch`, control-frame HMAC, and a `TokenBucketLimiter` before executing scalar multiplication.
 
 ---
 
@@ -82,7 +89,22 @@ Running 1,400 B MTU multiplexed streams with a 20% replay flood across isolated 
 - **Multi-Peer Concurrency (`peers=8..64`, up to 8,000 frames)**: Under shared Python 3.14 `RLock` contention across concurrent receiver threads, aggregate throughput held at **8,205–10,779 fps** (8.76–11.51 MiB/s) with P50 latencies of 22.88–32.78 $\mu$s and P99 latencies of 195.65–223.98 $\mu$s, achieving 100% pre-AEAD replay rejection.
 - **Forged High-Sequence Tag-Flood Defense**: Injecting 4,000 forged high-sequence frames alongside 1,000 legitimate frames forced 5,000 OpenSSL AEAD calls (93.99 ms wall time) on an unprotected session table. Enabling the per-peer invalid-tag circuit breaker (`burst=16`, `rps=20.0`) blocked **3,984/4,000** forged frames prior to decryption (`1,016/5,000` AEAD calls), cutting wall time by **60.2%** (to 37.40 ms) and improving legitimate P99 latency from 21.97 $\mu$s to 17.87 $\mu$s.
 
+### 3.5 Stage 3: X25519 Key Exchange, FS/PCS Compromise Audit & Rekey Floods
+Benchmarking 1,000 Curve25519 operations on the testbed yielded **47.28 $\mu$s** mean keygen (P99 65.45 $\mu$s, 21,150.4 ops/s), **54.52 $\mu$s** mean ECDH with RFC 7748 low-order checking (P99 76.05 $\mu$s, 18,341.8 ops/s), and **273.13 $\mu$s** mean full mutual 2-way handshake (P99 364.57 $\mu$s, 3,661.2 ops/s). All 14 RFC 7748 Section 6.1 small-subgroup torsion probes (canonical and bit-255-set) and all 5 UKS/downgrade/MAC probes were rejected before session establishment.
+
+| Rekey Strategy / Interval | Mean Cost ($\mu$s/epoch) | 1400 B `AES-256-GCM` Amortized ($\mu$s/pkt / Overhead) | 1400 B `ChaCha20-Poly1305` Amortized ($\mu$s/pkt / Overhead) |
+| :--- | :--- | :--- | :--- |
+| Symmetric HKDF Ratchet | 8.02 | -- | -- |
+| X25519 PCS ($R = 100$ pkts) | 70.02 | 4.70 (+17.50%, 284.1 MiB/s) | 5.62 (+14.23%, 237.6 MiB/s) |
+| X25519 PCS ($R = 1{,}000$ pkts) | 70.02 | 4.07 (+1.75%, 328.0 MiB/s) | 4.99 (+1.42%, 267.6 MiB/s) |
+| X25519 PCS ($R = 10{,}000$ pkts) | 70.02 | 4.01 (+0.18%, 333.2 MiB/s) | 4.93 (+0.14%, 271.0 MiB/s) |
+| X25519 PCS ($R = 100{,}000$ pkts) | 70.02 | 4.00 (+0.02%, 333.7 MiB/s) | 4.92 (+0.01%, 271.3 MiB/s) |
+
+In the state-compromise audit (200 frames/epoch across both cipher suites), capturing the receiver chaining key at Epoch 3 left **200/200 (100%)** past Epoch 1 frames unreadable (Forward Secrecy). Advancing to Epoch 4 via symmetric HKDF alone exposed **200/200 (100%)** frames to the leaked chaining key, whereas executing an X25519 PCS ratchet at Epoch 5 (280.91 $\mu$s `AES-256-GCM`, 323.97 $\mu$s `ChaCha20-Poly1305`) blocked **200/200 (100%)** post-rekey frames.
+
+Finally, under a 2,000-frame rekey control-plane workload (300 legitimate ratchets plus 1,700 = 85% replayed, stale-epoch, and forged-MAC floods), an unprotected ECDH-first handler executed 2,000 Curve25519 multiplications in 120.45 ms (58.34 $\mu$s mean) and suffered epoch-hijack desynchronization that dropped 29 valid ratchets (271/300 completed). Enabling `PcsRekeyManager` pre-ECDH authentication and rate limiting dropped **1,700/1,700 (100%)** flood frames prior to ECDH (300/2,000 calls), reduced wall time by **78.9%** to 25.40 ms (11.24 $\mu$s mean), and preserved **300/300 (100%)** legitimate PCS transitions.
+
 ---
 
 ## 4. Conclusion
-Combining pre-AEAD $O(1)$ bitmask checks with post-authentication state updates eliminates replay CPU amplification without introducing window-shift vulnerabilities. Extending the pipeline with HKDF-bound Connection IDs, $W \ge 128$ replay windows, and invalid-tag circuit breakers protects multi-peer datagram receivers under both heavy reordering jitter and forged high-sequence floods. Stage 3 will introduce X25519 ephemeral key exchange and post-compromise forward-secrecy rekeying.
+Combining pre-AEAD $O(1)$ bitmask checks with post-authentication state updates eliminates replay CPU amplification without introducing window-shift vulnerabilities. Extending the pipeline with HKDF-bound Connection IDs, $W \ge 128$ replay windows, invalid-tag circuit breakers, RFC 7748 subgroup validation, and pre-ECDH-guarded X25519 PCS ratcheting protects multi-peer datagram receivers under heavy reordering jitter, forged high-sequence floods, and endpoint key compromise at negligible amortized cost (+0.14% to +0.18% at 10,000-packet intervals).

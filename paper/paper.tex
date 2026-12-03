@@ -17,17 +17,17 @@ tondroraman83@gmail.com}
 \maketitle
 
 \begin{abstract}
-Encrypted datagram protocols rely on Authenticated Encryption with Associated Data (AEAD) ciphers such as ChaCha20-Poly1305 (RFC 8439) and AES-256-GCM (RFC 5116). Without careful state-machine ordering, datagram receivers face CPU amplification under replay floods, window-shift denial of service from forged sequence jumps, and nonce-collision or downgrade hazards. We present \textbf{AEAD-TransportGuard}, pairing a pre-AEAD $O(1)$ bitmask replay filter (RFC 6347) and post-authentication window commits with HKDF-SHA256 epoch rotation (RFC 5869), RFC 8446 downgrade sentinel verification, and Connection-ID (RFC 9146) multi-peer isolation. On a 16-core Intel Core Ultra 9 285H Linux host, OpenSSL C AEAD throughput reaches 351.2~MiB/s for AES-256-GCM and 277.5~MiB/s for ChaCha20-Poly1305 at 1,400~B MTU, HKDF epoch derivation takes 5.80~$\mu$s, and pre-AEAD filtering cuts processing time by 54.0\% to 65.2\% under 80\% 16~KiB replay floods. Across 2,000-frame Gaussian jitter sweeps ($\sigma = 24$ packets), windows with $W \ge 128$ preserve 100\% of reordered traffic (0.00\% false stale drops vs.\ 16.42\% at $W=64$), while per-peer invalid-tag circuit breaking cuts forged high-sequence flood wall time by 60.2\% and eliminates 99.6\% of wasted AEAD calls.
+Encrypted datagram protocols rely on Authenticated Encryption with Associated Data (AEAD) ciphers such as ChaCha20-Poly1305 (RFC 8439) and AES-256-GCM (RFC 5116). Without careful state-machine ordering and forward-secure key evolution, datagram receivers face CPU amplification under replay floods, window-shift denial of service from forged sequence jumps, nonce-collision or downgrade hazards, and permanent session exposure after chaining-key compromise. We present \textbf{AEAD-TransportGuard}, pairing a pre-AEAD $O(1)$ bitmask replay filter (RFC 6347) and post-authentication window commits with HKDF-SHA256 epoch rotation (RFC 5869), RFC 8446 downgrade sentinel verification, Connection-ID (RFC 9146) multi-peer isolation, and an ephemeral X25519 Post-Compromise Security (PCS) ratchet with RFC 7748 subgroup validation. On a 16-core Intel Core Ultra 9 285H Linux host, OpenSSL C AEAD throughput reaches 351.2~MiB/s for AES-256-GCM and 277.5~MiB/s for ChaCha20-Poly1305 at 1,400~B MTU, HKDF epoch derivation takes 5.80~$\mu$s, and pre-AEAD filtering cuts processing time by 54.0\% to 65.2\% under 80\% 16~KiB replay floods. Across 2,000-frame Gaussian jitter sweeps ($\sigma = 24$ packets), windows with $W \ge 128$ preserve 100\% of reordered traffic (0.00\% false stale drops vs.\ 16.42\% at $W=64$), invalid-tag circuit breaking cuts forged high-sequence flood wall time by 60.2\%, and pre-ECDH rekey filtering achieves 78.9\% CPU savings under 85\% control-plane floods while amortizing X25519 PCS rekeying to +0.18\% overhead per 10,000 packets.
 \end{abstract}
 
 \begin{IEEEkeywords}
-AEAD, ChaCha20-Poly1305, AES-GCM, Anti-Replay Window, HKDF, Downgrade Defense, Connection ID, Datagram Security.
+AEAD, ChaCha20-Poly1305, AES-GCM, Anti-Replay Window, HKDF, X25519, Post-Compromise Security, Forward Secrecy, Connection ID, Datagram Security.
 \end{IEEEkeywords}
 
 \section{Introduction}
 Unlike stream-oriented TLS~\cite{rescorla2018tls13}, encrypted datagram transports such as DTLS~\cite{rescorla2012dtls} and QUIC~\cite{iyengar2021quic} must enforce packet freshness and ordering explicitly over lossy channels. Invoking AEAD decryption before checking sequence freshness exposes servers to replay CPU exhaustion, while updating the replay window prior to tag verification permits forged sequence-number jumps to lock out legitimate packets.
 
-Multi-peer endpoints face an additional vector: forged high-sequence floods. Unauthenticated datagrams carrying sequence numbers above the receiver watermark bypass $O(1)$ replay filters and force OpenSSL authentication work. \textbf{AEAD-TransportGuard} isolates both single-stream and multiplexed attacks across \texttt{red\_engine} (stress generators, Gaussian reorder-jitter channels, and isolated \texttt{AF\_UNIX}/\texttt{127.0.0.1} UDP harnesses) and \texttt{blue\_engine} over OpenSSL C primitives~\cite{nir2018chacha20,mcgrew2008interface}.
+Multi-peer endpoints face two additional vectors: forged high-sequence floods on the data plane and unauthenticated X25519 rekey floods on the control plane. Unauthenticated datagrams carrying sequence numbers above the receiver watermark bypass $O(1)$ replay filters and force OpenSSL authentication work, whereas static HKDF chain schedules lack Post-Compromise Security (PCS) after chaining-key leakage. \textbf{AEAD-TransportGuard} isolates single-stream, multiplexed, and key-evolution attacks across \texttt{red\_engine} (stress generators, Gaussian reorder-jitter channels, RFC 7748 torsion probes, FS/PCS compromise simulations, and isolated \texttt{AF\_UNIX}/\texttt{127.0.0.1} UDP harnesses) and \texttt{blue\_engine} over OpenSSL C primitives~\cite{nir2018chacha20,mcgrew2008interface,langley2016curve}.
 
 \section{Protocol Invariants \& Multi-Peer Architecture}
 Records carry a 14-byte network-order header (\texttt{!HHHQ}: version, cipher suite, epoch, sequence number) bound as AEAD Associated Data. Each epoch derives a 256-bit key and 96-bit \texttt{static\_iv} via HKDF-SHA256~\cite{krawczyk2010hkdf}. Following RFC 9000 Section 5.3~\cite{iyengar2021quic}, packet nonces are constructed as:
@@ -37,6 +37,12 @@ Records carry a 14-byte network-order header (\texttt{!HHHQ}: version, cipher su
 Strict 12-byte packing prevents sequence-number truncation during XOR masking. \texttt{SlidingReplayWindow} filters stale ($S_{\max} - s \ge W$) and duplicate sequences before OpenSSL decryption, committing window updates only after tag authentication succeeds. \texttt{TranscriptDowngradeValidator} enforces version pinning, RFC 8446 Section 4.1.3 downgrade sentinel checks, and constant-time HMAC-SHA256 transcript validation.
 
 For multiplexed peers, \texttt{MultiPeerSessionTable} prepends a 4-byte Connection ID (\texttt{!I}) aligned with RFC 9146~\cite{rescorla2022cid} and appends it to the HKDF-SHA256 \texttt{info} label, guaranteeing cross-session cryptographic isolation. Bounded table capacity is maintained via $O(1)$ \texttt{OrderedDict} LRU eviction or strict rejection alongside idle-TTL expiration. Each peer also maintains a monotonic nanosecond invalid-tag \texttt{TokenBucketLimiter} that short-circuits forged high-sequence floods with \texttt{PEER\_RATE\_LIMITED} prior to OpenSSL decryption without affecting pre-AEAD replay accounting.
+
+For ephemeral key agreement and key evolution, \texttt{X25519KeyExchange} implements Curve25519 (RFC 7748~\cite{langley2016curve}) with explicit bit-255 masking against canonical and non-canonical small-subgroup points plus constant-time all-zero shared-secret rejection (\texttt{LOW\_ORDER\_KEY\_REJECTED}). \texttt{RatchetEpochSchedule} advances a one-way HKDF-SHA256 chaining key $CK_e$ per epoch and deletes retired epoch material beyond \texttt{grace\_epochs} (\texttt{FORWARD\_SECRECY\_KEY\_PURGED}). Periodically, \texttt{PcsRekeyManager} mixes fresh X25519 Diffie-Hellman secrets via HKDF-Extract:
+\begin{equation}
+CK_{e+1}' = \text{HKDF-Extract}(\text{salt}=CK_e,\ \text{ikm}=X25519(\text{sk}_{\text{local}}', \text{pk}_{\text{peer}}'))
+\end{equation}
+restoring confidentiality against prior chaining-key compromise while enforcing session-ID, monotonic epoch, HMAC, and token-bucket rate guards prior to invoking Curve25519 scalar multiplication.
 
 \section{Empirical Evaluation}
 Benchmarks executed on Linux \texttt{7.0.0-43-generic}, 16-core Intel Core Ultra 9 285H, and Python 3.14.4 using OpenSSL C bindings.
@@ -81,7 +87,29 @@ Under a 5,000-frame workload with 80\% replayed frames (1,000 legitimate, 4,000 
 
 Table~\ref{tab:reorder} confirms that undersized replay windows ($W \le 64$) drop 16.42\% to 77.13\% of legitimate out-of-order packets when $\sigma=24$ packets, whereas $W \ge 128$ yields 0.00\% false stale drops (5.38~$\mu$s mean latency) while blocking 474/474 (100\%) duplicate replays pre-AEAD.
 
-Over isolated kernel sockets at 1,400~B MTU with 20\% replays, single-peer throughput reached 46,799.2~fps (49.99~MiB/s, P99 23.39~$\mu$s) on \texttt{af\_unix\_dgram} and 27,379.7~fps (29.24~MiB/s, P99 46.67~$\mu$s) on \texttt{loopback\_udp} using AES-256-GCM. Scaling to 8--64 concurrent receiver threads stabilized aggregate throughput at 8,205--10,779~fps (P50 22.88--32.78~$\mu$s, P99 195.65--223.98~$\mu$s) due to shared Python \texttt{RLock} contention. Finally, against 4,000 forged high-sequence frames mixed with 1,000 legitimate frames, enabling the invalid-tag circuit breaker (\texttt{burst=16}, \texttt{rps=20.0}) dropped 3,984/4,000 forged packets pre-AEAD, cutting total wall time by 60.2\% (93.99~ms to 37.40~ms) and lowering legitimate P99 latency from 21.97~$\mu$s to 17.87~$\mu$s.
+Over isolated kernel sockets at 1,400~B MTU with 20\% replays, single-peer throughput reached 46,799.2~fps (49.99~MiB/s, P99 23.39~$\mu$s) on \texttt{af\_unix\_dgram} and 27,379.7~fps (29.24~MiB/s, P99 46.67~$\mu$s) on \texttt{loopback\_udp} using AES-256-GCM. Scaling to 8--64 concurrent receiver threads stabilized aggregate throughput at 8,205--10,779~fps (P50 22.88--32.78~$\mu$s, P99 195.65--223.98~$\mu$s) due to shared Python \texttt{RLock} contention. Against 4,000 forged high-sequence frames mixed with 1,000 legitimate frames, enabling the invalid-tag circuit breaker (\texttt{burst=16}, \texttt{rps=20.0}) dropped 3,984/4,000 forged packets pre-AEAD, cutting total wall time by 60.2\% (93.99~ms to 37.40~ms) and lowering legitimate P99 latency from 21.97~$\mu$s to 17.87~$\mu$s.
+
+\begin{table}[htbp]
+\caption{X25519 Primitives, PCS Amortization \& Rekey Flood Defense}
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Operation / Workload} & \textbf{Mean Latency} & \textbf{Rate / Overhead} \\
+\midrule
+X25519 Keygen (1,000 iter) & 47.28~$\mu$s & 21,150.4 ops/s \\
+X25519 ECDH + RFC 7748 Check & 54.52~$\mu$s & 18,341.8 ops/s \\
+Full Mutual 2-Way Handshake & 273.13~$\mu$s & 3,661.2 ops/s \\
+Symmetric HKDF Ratchet Step & 8.02~$\mu$s & 124,613.4 epochs/s \\
+X25519 PCS Ratchet Step & 70.02~$\mu$s & 14,282.3 epochs/s \\
+PCS Amortized ($R=10^3$, AES-GCM) & 4.07~$\mu$s/pkt & +1.75\% (328.0 MiB/s) \\
+PCS Amortized ($R=10^4$, AES-GCM) & 4.01~$\mu$s/pkt & +0.18\% (333.2 MiB/s) \\
+\bottomrule
+\end{tabular}
+\label{tab:x25519}
+\end{center}
+\end{table}
+
+Table~\ref{tab:x25519} summarizes Curve25519 performance and PCS amortization. All 14 RFC 7748 Section~6.1 small-subgroup torsion probes and 5 UKS/downgrade/MAC probes were rejected prior to session activation. Under memory compromise at Epoch~3 (200 frames/epoch), Forward Secrecy key purging blocked 200/200 (100\%) Epoch~1 frames; symmetric-only HKDF evolution exposed 200/200 (100\%) Epoch~4 frames, whereas X25519 PCS ratcheting at Epoch~5 (280.91~$\mu$s AES-256-GCM, 323.97~$\mu$s ChaCha20-Poly1305) blocked 200/200 (100\%) post-rekey frames. Finally, under a 2,000-frame rekey flood (300 valid + 85\% replayed, stale, and forged-MAC frames), pre-ECDH filtering in \texttt{PcsRekeyManager} blocked 1,700/1,700 (100\%) flood frames before ECDH, cutting wall time by 78.9\% (120.45~ms to 25.40~ms) and eliminating epoch-hijack loss (300/300 valid ratchets vs.\ 271/300 unprotected).
 
 \bibliographystyle{IEEEtran}
 \bibliography{references}

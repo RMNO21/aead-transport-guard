@@ -2,9 +2,9 @@
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![Python: 3.10+](https://img.shields.io/badge/Python-3.10%2B-brightgreen.svg)](https://www.python.org/)
-[![Tests: 14 Passing](https://img.shields.io/badge/Tests-14_Passing-success.svg)](tests/)
+[![Tests: 21 Passing](https://img.shields.io/badge/Tests-21_Passing-success.svg)](tests/)
 
-**AEAD-TransportGuard** implements and benchmarks RFC-grounded defenses against replay floods, unauthenticated window-shift denial of service, 96-bit nonce truncation/reuse, forged high-sequence floods, and handshake cipher-suite downgrades over encrypted datagram transports.
+**AEAD-TransportGuard** implements and benchmarks RFC-grounded defenses against replay floods, unauthenticated window-shift denial of service, 96-bit nonce truncation/reuse, forged high-sequence floods, Curve25519 low-order subgroup confinement, state compromise, and handshake cipher-suite downgrades over encrypted datagram transports.
 
 
 ```mermaid
@@ -19,8 +19,10 @@ flowchart LR
 - **Synthetic Datagram & Impairment Generators (`src/aead_transport_guard/red_engine/`)**:
   - `DatagramAdversarySimulator`: Synthesizes 80% replay floods, in-window packet reordering, spoofed high-sequence window-shift probes, AEAD tag mutations, and RFC 8446 downgrade sentinel proposals.
   - `IsolatedSocketChannel`, `ReorderJitterChannel` & `MultiPeerStressHarness`: Exercises multi-peer encrypted traffic over isolated `AF_UNIX` `SOCK_DGRAM` socketpairs and `127.0.0.1` loopback UDP sockets under stochastic Gaussian packet reordering, burst loss, and forged-tag floods.
+  - `KeyExchangeAdversarySimulator`: Generates RFC 7748 Section 6.1 small-subgroup torsion probes, Unknown Key-Share (UKS) transcript tampers, memory state-compromise FS/PCS audits, and 85% control-plane rekey floods.
 - **Stateful Transport Defense (`src/aead_transport_guard/blue_engine/`)**:
   - `EpochKeySchedule` & `AeadRecordCodec`: HKDF-SHA256 (RFC 5869) automatic epoch rekeying with Connection-ID domain separation, 14-byte AAD wire framing, deterministic 96-bit XOR-IV nonces (RFC 9000 Section 5.3), and OpenSSL C `ChaCha20-Poly1305` (RFC 8439) / `AES-256-GCM` (RFC 5116).
+  - `X25519KeyExchange`, `RatchetEpochSchedule` & `PcsRekeyManager`: Ephemeral X25519 handshakes with RFC 7748 low-order point rejection, forward-secure epoch key purging, HKDF-Extract X25519 Post-Compromise Security (PCS) ratcheting, and pre-ECDH rekey flood throttling.
   - `SlidingReplayWindow` & `TransportDefenseEngine`: $O(1)$ pre-AEAD bitmask replay filtering (RFC 6347) with strict post-authentication state commitment.
   - `MultiPeerSessionTable` & `TokenBucketLimiter`: Thread-safe RFC 9146-style Connection-ID multiplexer with $O(1)$ LRU session eviction, idle-TTL reaping, and per-peer invalid-tag circuit breaking.
   - `TranscriptDowngradeValidator`: Version pinning, RFC 8446 Section 4.1.3 downgrade sentinel detection, and constant-time HMAC-SHA256 transcript validation.
@@ -41,11 +43,18 @@ flowchart LR
 - **Isolated Kernel Socket Throughput (1400 B MTU, 20% Replays)**: Single-peer `af_unix_dgram` reached **46,799.2 fps** (`49.99 MiB/s`, P99 `23.39 µs`) on `AES-256-GCM` and **48,752.5 fps** (`52.07 MiB/s`) on `ChaCha20-Poly1305`; `loopback_udp` reached **27,379.7 fps** (`29.24 MiB/s`). Concurrent 8–64 peer sweeps sustained **8,205–10,779 fps** with 100% pre-AEAD replay suppression.
 - **Forged High-Seq Flood Mitigation**: Under 4,000 forged high-sequence frames alongside 1,000 legitimate frames, the per-peer invalid-tag circuit breaker (`burst=16, rps=20.0`) blocked **3,984/4,000** forged packets pre-AEAD, cutting CPU wall time by **60.2%** (`93.99 ms -> 37.40 ms`) and lowering legitimate P99 latency (`21.97 µs -> 17.87 µs`).
 
+### Ephemeral X25519 Key Exchange & Post-Compromise Forward Secrecy (Stage 3)
+- **X25519 Primitives & Handshake (1,000 iterations)**: Keygen averaged **47.28 µs** (`21,150.4 ops/s`), ECDH + RFC 7748 low-order check averaged **54.52 µs** (`18,341.8 ops/s`), and full mutual 2-way handshake averaged **273.13 µs** (`3,661.2 ops/s`, P99 `364.57 µs`).
+- **Amortized PCS Ratchet Overhead**: Symmetric HKDF ratcheting took **8.02 µs/epoch**, while full X25519 PCS ratcheting took **70.02 µs/epoch** (`14,282.3 epochs/s`). Rekeying every 1,000 or 10,000 packets adds only **+1.75%** / **+0.18%** overhead on 1400 B `AES-256-GCM` (`328.0` / `333.2 MiB/s`) and **+1.42%** / **+0.14%** on `ChaCha20-Poly1305` (`267.6` / `271.0 MiB/s`).
+- **State-Compromise FS & PCS Audit**: Compromising receiver state at Epoch 3 yielded **200/200 (100%)** past Epoch 1 frames blocked (Forward Secrecy), **200/200 (100%)** symmetric-only Epoch 4 frames exposed (PCS gap), and **200/200 (100%)** post-X25519 Epoch 5 frames blocked (PCS recovery in `280.9–324.0 µs`).
+- **Pre-ECDH Rekey Flood Defense (85% Flood, 2,000 frames)**: Pre-ECDH authentication + rate limiting blocked **1,700/1,700** flood frames before ECDH, cutting wall time by **78.9%** (`120.45 ms -> 25.40 ms`), reducing ECDH calls by **85.0%** (`2,000 -> 300`), and preventing control-plane epoch-hijack DoS (`300/300` valid rekeys completed vs `271/300` unprotected).
+
 ## 🚀 Quick Start
 ```bash
 pytest -v
 PYTHONPATH=src python3 benchmarks/benchmark_aead_replay.py
 PYTHONPATH=src python3 benchmarks/benchmark_stage2_multi_peer.py
+PYTHONPATH=src python3 benchmarks/benchmark_stage3_x25519_pcs.py
 ```
 
 ## 📄 Documentation

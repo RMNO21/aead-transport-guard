@@ -36,3 +36,10 @@ Per RFC 6347 Section 4.1.2.6, `SlidingReplayWindow` evaluates `(highest_seq - se
 
 ## Isolated Kernel Transport & Reorder-Jitter Guidelines
 `IsolatedSocketChannel` verifies wire framing strictly over `AF_UNIX` `SOCK_DGRAM` socketpairs or `127.0.0.1` loopback UDP sockets without modifying host network interfaces. Empirical sweeps across Gaussian arrival jitter ($\sigma \in [2, 24]$ packets) show that a 64-bit window suffers 16.42% false stale drops at $\sigma = 24$, whereas $W \ge 128$ bits maintains 0.00% false stale drops and 100% pre-AEAD replay suppression.
+
+## Ephemeral X25519 Key Exchange & FS/PCS Ratchet Rekeying (Stage 3)
+`X25519KeyExchange`, `RatchetEpochSchedule`, and `PcsRekeyManager` replace static master-secret key schedules with forward-secure and post-compromise-secure key evolution:
+- **RFC 7748 Section 6.1 Subgroup Confinement**: Before and after Curve25519 scalar multiplication, `validate_x25519_public_bytes` masks bit 255 and rejects canonical and non-canonical low-order/torsion encodings, followed by a constant-time `hmac.compare_digest` check rejecting all-zero shared secrets (`LOW_ORDER_KEY_REJECTED`).
+- **Mutual Transcript Authentication**: Ephemeral public keys, `session_id`, negotiated `cipher_id`, and random nonces are bound via HMAC-SHA256 and SHA-256 transcript hashing alongside RFC 8446 Section 4.1.3 downgrade sentinel checks, preventing Unknown Key-Share (UKS) reflection.
+- **Forward Secrecy (FS) Key Purging**: `RatchetEpochSchedule` advances a one-way HKDF-SHA256 chaining key (`_chaining_key`) per epoch and deletes retired keys older than `current_epoch - grace_epochs` (`FORWARD_SECRECY_KEY_PURGED`).
+- **Post-Compromise Security (PCS) Ratchet & Pre-ECDH Flood Guard**: `apply_x25519_rekey` mixes fresh X25519 shared secrets into `_chaining_key` via `HKDF-Extract` (`HMAC-SHA256(salt=CK, ikm=ss)`), restoring confidentiality after memory compromise. `PcsRekeyManager` validates `session_id`, monotonic `target_epoch`, control-frame HMAC, and a `TokenBucketLimiter` circuit breaker (`REKEY_FLOOD_BLOCKED`) before invoking Curve25519 scalar multiplication.
