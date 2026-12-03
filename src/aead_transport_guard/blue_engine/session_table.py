@@ -8,7 +8,7 @@ import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
-from typing import Dict, Optional, Tuple
+from typing import TYPE_CHECKING, Dict, Optional, Tuple
 
 from cryptography.exceptions import InvalidTag
 
@@ -21,10 +21,14 @@ from aead_transport_guard.models import (
     PROTOCOL_VERSION_13,
     CipherSuiteId,
     DropReason,
+    ForwardSecrecyKeyPurgedError,
     MultiPeerTelemetry,
     PeerSessionStats,
     VerificationDecision,
 )
+
+if TYPE_CHECKING:
+    from aead_transport_guard.blue_engine.rekey_engine import RatchetEpochSchedule
 
 
 def pack_mux_frame(session_id: int, wire_frame: bytes) -> bytes:
@@ -173,13 +177,14 @@ class MultiPeerSessionTable:
         aead_burst: int = 64,
         invalid_tag_rps: Optional[float] = None,
         invalid_tag_burst: int = 16,
-    ) -> Optional[EpochKeySchedule]:
+        key_schedule: Optional[EpochKeySchedule | RatchetEpochSchedule] = None,
+    ) -> Optional[EpochKeySchedule | RatchetEpochSchedule]:
         """
         Register or replace a peer session in the table.
 
-        Returns the peer's `EpochKeySchedule` (domain-separated by `session_id` when
-        `bind_session_context=True`), or `None` if `max_sessions` is full and
-        `evict_lru=False`.
+        Returns the peer's `EpochKeySchedule` or `RatchetEpochSchedule` (domain-separated
+        by `session_id` when `bind_session_context=True`), or `None` if `max_sessions`
+        is full and `evict_lru=False`.
         """
         if session_id < 0 or session_id >= (1 << 32):
             raise ValueError("session_id must fit in unsigned 32-bit integer")
@@ -196,13 +201,17 @@ class MultiPeerSessionTable:
                 self.telemetry.evicted_sessions += 1
 
             ctx = MUX_HEADER_STRUCT.pack(session_id) if bind_session_context else b""
-            schedule = EpochKeySchedule(
-                master_secret=master_secret,
-                cipher_id=cipher_id,
-                rekey_threshold=rekey_threshold,
-                session_context=ctx,
-            )
-            codec = AeadRecordCodec(schedule, start_epoch=min_active_epoch)
+            if key_schedule is not None:
+                schedule: EpochKeySchedule | RatchetEpochSchedule = key_schedule
+                cipher_id = schedule.cipher_id
+            else:
+                schedule = EpochKeySchedule(
+                    master_secret=master_secret,
+                    cipher_id=cipher_id,
+                    rekey_threshold=rekey_threshold,
+                    session_context=ctx,
+                )
+            codec = AeadRecordCodec(schedule, start_epoch=min_active_epoch)  # type: ignore[arg-type]
             aead_lim = (
                 TokenBucketLimiter(aead_rps, aead_burst) if aead_rps is not None else None
             )
@@ -357,6 +366,16 @@ class MultiPeerSessionTable:
 
             try:
                 _, plaintext = entry.codec.open_frame(wire_frame)
+            except ForwardSecrecyKeyPurgedError:
+                return self._record_decision(
+                    t0,
+                    DropReason.FORWARD_SECRECY_KEY_PURGED,
+                    False,
+                    epoch,
+                    seq_num,
+                    entry.expected_cipher_id,
+                    aead_invoked=False,
+                )
             except InvalidTag:
                 entry.rejected_aead_tag += 1
                 if entry.invalid_tag_limiter is not None:

@@ -5,6 +5,15 @@ from aead_transport_guard.blue_engine.aead_codec import (
     EpochKeySchedule,
     EpochMaterial,
 )
+from aead_transport_guard.blue_engine.rekey_engine import (
+    RFC7748_LOW_ORDER_POINTS,
+    ForwardSecrecyKeyPurgedError,
+    LowOrderKeyError,
+    PcsRekeyManager,
+    RatchetEpochSchedule,
+    X25519KeyExchange,
+    validate_x25519_public_bytes,
+)
 from aead_transport_guard.blue_engine.replay_guard import (
     SlidingReplayWindow,
     TranscriptDowngradeValidator,
@@ -21,11 +30,18 @@ __all__ = [
     "AeadRecordCodec",
     "EpochKeySchedule",
     "EpochMaterial",
+    "ForwardSecrecyKeyPurgedError",
+    "LowOrderKeyError",
     "MultiPeerSessionTable",
+    "PcsRekeyManager",
+    "RFC7748_LOW_ORDER_POINTS",
+    "RatchetEpochSchedule",
     "SlidingReplayWindow",
     "TokenBucketLimiter",
     "TranscriptDowngradeValidator",
     "TransportDefenseEngine",
+    "X25519KeyExchange",
     "pack_mux_frame",
     "unpack_mux_frame",
+    "validate_x25519_public_bytes",
 ]

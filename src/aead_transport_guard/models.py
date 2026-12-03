@@ -45,6 +45,18 @@ class DropReason(str, Enum):
     UNKNOWN_PEER = "UNKNOWN_PEER"
     SESSION_CAPACITY_EXCEEDED = "SESSION_CAPACITY_EXCEEDED"
     PEER_RATE_LIMITED = "PEER_RATE_LIMITED"
+    LOW_ORDER_KEY_REJECTED = "LOW_ORDER_KEY_REJECTED"
+    HANDSHAKE_AUTH_FAILED = "HANDSHAKE_AUTH_FAILED"
+    REKEY_FLOOD_BLOCKED = "REKEY_FLOOD_BLOCKED"
+    FORWARD_SECRECY_KEY_PURGED = "FORWARD_SECRECY_KEY_PURGED"
+
+
+class LowOrderKeyError(ValueError):
+    """Raised when an X25519 public key or shared secret belongs to a trivial/low-order subgroup."""
+
+
+class ForwardSecrecyKeyPurgedError(KeyError):
+    """Raised when accessing an epoch whose key material was purged for forward secrecy."""
 
 
 @dataclass(frozen=True)
@@ -216,3 +228,96 @@ class ReorderSweepMetrics:
     spoofs_rejected: int
     mean_latency_us: float
     p99_latency_us: float
+
+
+@dataclass(frozen=True)
+class X25519HandshakeMessage:
+    """Authenticated X25519 ephemeral key-exchange message."""
+
+    session_id: int
+    version: int
+    cipher_id: CipherSuiteId
+    ephemeral_pubkey: bytes
+    random_nonce: bytes
+    offered_ciphers: tuple[CipherSuiteId, ...]
+    transcript_mac: bytes
+
+
+@dataclass(frozen=True)
+class HandshakeOutcome:
+    """Result of an X25519 handshake validation and key derivation step."""
+
+    accepted: bool
+    reason: DropReason
+    session_id: int
+    cipher_id: CipherSuiteId
+    transcript_hash: bytes
+    latency_us: float
+
+
+@dataclass(frozen=True)
+class RekeyControlFrame:
+    """Authenticated control message triggering an X25519 PCS epoch ratchet."""
+
+    session_id: int
+    target_epoch: int
+    sender_ephemeral_pub: bytes
+    responder_ephemeral_pub: bytes
+    control_mac: bytes
+
+
+@dataclass(frozen=True)
+class RekeyOutcome:
+    """Result of processing a PCS X25519 rekey control frame."""
+
+    accepted: bool
+    reason: DropReason
+    old_epoch: int
+    new_epoch: int
+    ecdh_invoked: bool
+    purged_epochs: int
+    latency_us: float
+
+
+@dataclass
+class RekeyTelemetry:
+    """Cumulative telemetry for X25519 handshakes and PCS rekey control processing."""
+
+    total_rekey_requests: int = 0
+    rekeys_completed: int = 0
+    rekeys_blocked_pre_ecdh: int = 0
+    low_order_rejected: int = 0
+    auth_failed: int = 0
+    ecdh_calls: int = 0
+    epochs_purged: int = 0
+    latencies_us: List[float] = field(default_factory=list)
+
+    def record(self, outcome: RekeyOutcome) -> None:
+        self.total_rekey_requests += 1
+        self.latencies_us.append(outcome.latency_us)
+        if outcome.ecdh_invoked:
+            self.ecdh_calls += 1
+        if outcome.accepted:
+            self.rekeys_completed += 1
+            self.epochs_purged += outcome.purged_epochs
+        else:
+            if not outcome.ecdh_invoked:
+                self.rekeys_blocked_pre_ecdh += 1
+            if outcome.reason == DropReason.LOW_ORDER_KEY_REJECTED:
+                self.low_order_rejected += 1
+            elif outcome.reason == DropReason.HANDSHAKE_AUTH_FAILED:
+                self.auth_failed += 1
+
+
+@dataclass(frozen=True)
+class PcsEvaluationMetrics:
+    """Empirical Forward Secrecy (FS) and Post-Compromise Security (PCS) audit results."""
+
+    compromised_epoch: int
+    past_frames_tested: int
+    past_frames_blocked_fs: int
+    sym_future_frames_tested: int
+    sym_future_frames_compromised: int
+    pcs_future_frames_tested: int
+    pcs_future_frames_blocked: int
+    rekey_latency_us: float
