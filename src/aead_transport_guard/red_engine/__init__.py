@@ -15,6 +15,7 @@ from aead_transport_guard.red_engine.transport_harness import (
     ReorderJitterChannel,
     StressHarnessReport,
 )
+from aead_transport_guard.red_engine.variance_analyzer import TransportVarianceAnalyzer
 
 __all__ = [
     "DatagramAdversarySimulator",
@@ -26,4 +27,5 @@ __all__ = [
     "ReorderJitterChannel",
     "StressHarnessReport",
     "SyntheticFrameEvent",
+    "TransportVarianceAnalyzer",
 ]
