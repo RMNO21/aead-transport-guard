@@ -19,6 +19,7 @@ from aead_transport_guard.blue_engine.replay_guard import (
     TranscriptDowngradeValidator,
     TransportDefenseEngine,
 )
+from aead_transport_guard.blue_engine.security_audit import SecurityProofAuditor
 from aead_transport_guard.blue_engine.session_table import (
     MultiPeerSessionTable,
     TokenBucketLimiter,
@@ -36,6 +37,7 @@ __all__ = [
     "PcsRekeyManager",
     "RFC7748_LOW_ORDER_POINTS",
     "RatchetEpochSchedule",
+    "SecurityProofAuditor",
     "SlidingReplayWindow",
     "TokenBucketLimiter",
     "TranscriptDowngradeValidator",

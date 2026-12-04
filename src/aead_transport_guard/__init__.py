@@ -9,8 +9,12 @@ from aead_transport_guard.models import (
     HandshakeProposal,
     MultiPeerTelemetry,
     PeerSessionStats,
+    QuantileVarianceSummary,
     RecordHeader,
     ReorderSweepMetrics,
+    SecurityInvariantResult,
+    SecurityProofAuditReport,
+    ThreadScalingPoint,
     VerificationDecision,
 )
 
@@ -21,7 +25,11 @@ __all__ = [
     "HandshakeProposal",
     "MultiPeerTelemetry",
     "PeerSessionStats",
+    "QuantileVarianceSummary",
     "RecordHeader",
     "ReorderSweepMetrics",
+    "SecurityInvariantResult",
+    "SecurityProofAuditReport",
+    "ThreadScalingPoint",
     "VerificationDecision",
 ]

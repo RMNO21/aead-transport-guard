@@ -321,3 +321,64 @@ class PcsEvaluationMetrics:
     pcs_future_frames_tested: int
     pcs_future_frames_blocked: int
     rekey_latency_us: float
+
+
+@dataclass(frozen=True)
+class QuantileVarianceSummary:
+    """Nonparametric latency dispersion, quantile, and Student-t 95% CI summary."""
+
+    sample_count: int
+    mean_us: float
+    stdev_us: float
+    cv: float
+    min_us: float
+    p25_us: float
+    p50_us: float
+    p75_us: float
+    iqr_us: float
+    p95_us: float
+    p99_us: float
+    max_us: float
+    ci95_low_us: float
+    ci95_high_us: float
+    tail_amplification_ratio: float
+    mean_throughput_mib_s: float = 0.0
+
+
+@dataclass(frozen=True)
+class ThreadScalingPoint:
+    """Multi-thread contention benchmark point for MultiPeerSessionTable."""
+
+    worker_threads: int
+    peer_count: int
+    total_frames: int
+    wall_time_ms: float
+    aggregate_fps: float
+    throughput_mib_s: float
+    accepted_packets: int
+    pre_aead_blocked: int
+    aead_calls: int
+    latency_summary: QuantileVarianceSummary
+
+
+@dataclass(frozen=True)
+class SecurityInvariantResult:
+    """Verification outcome for a single formal protocol/cryptographic invariant."""
+
+    invariant_id: str
+    title: str
+    rfc_reference: str
+    passed: bool
+    trials_executed: int
+    detail: str
+
+
+@dataclass(frozen=True)
+class SecurityProofAuditReport:
+    """Aggregated outcome across all formal protocol invariant audits."""
+
+    total_invariants: int
+    passed_invariants: int
+    failed_invariants: int
+    all_passed: bool
+    results: tuple[SecurityInvariantResult, ...]
