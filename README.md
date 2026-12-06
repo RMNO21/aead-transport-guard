@@ -9,7 +9,7 @@
 
 ```mermaid
 flowchart LR
-    A[Datagram Adversary<br/>80% Replay / Tamper / Downgrade] --> B[O&#40;1&#41; Pre-AEAD Replay Window<br/>RFC 6479 Bitmask]
+    A[Datagram Adversary<br/>80% Replay / Tamper / Downgrade] --> B[O&#40;1&#41; Pre-AEAD Replay Window<br/>RFC 6347 Bitmask]
     B --> C[Transcript Downgrade Check<br/>RFC 8446 §4.1.3]
     C --> D[HKDF-SHA256 Epoch AEAD<br/>277.5 MiB/s ChaCha20-Poly1305]
 ```
