@@ -6,8 +6,9 @@ authors:
     given-names: Raman
     alias: RMNO21
     email: tondroraman83@gmail.com
-version: 1.0.0
-date-released: 2026-12-06
+version: 1.0.1
+doi: 10.5281/zenodo.25127367
+date-released: 2026-12-12
 license: Apache-2.0
 repository-code: "https://github.com/RMNO21/aead-transport-guard"
 url: "https://github.com/RMNO21/aead-transport-guard"

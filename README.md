@@ -3,6 +3,7 @@
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![Python: 3.10+](https://img.shields.io/badge/Python-3.10%2B-brightgreen.svg)](https://www.python.org/)
 [![Tests: 25 Passing](https://img.shields.io/badge/Tests-25_Passing-success.svg)](tests/)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25127367.svg)](https://doi.org/10.5281/zenodo.25127367)
 
 **AEAD-TransportGuard** implements and benchmarks RFC-grounded defenses against replay floods, unauthenticated window-shift denial of service, 96-bit nonce truncation/reuse, forged high-sequence floods, Curve25519 low-order subgroup confinement, state compromise, and handshake cipher-suite downgrades over encrypted datagram transports.
 
