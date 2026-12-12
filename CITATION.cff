@@ -2,7 +2,9 @@ cff-version: 1.2.0
 message: "If you use this software or cite the accompanying paper, please cite it as below."
 title: "AEAD-TransportGuard: Stateful Replay-Window, Nonce-Misuse & Cipher-Downgrade Resilience for Encrypted Datagram Transport"
 authors:
-  - alias: RMNO21
+  - family-names: Tondro
+    given-names: Raman
+    alias: RMNO21
     email: tondroraman83@gmail.com
 version: 1.0.0
 date-released: 2026-12-06

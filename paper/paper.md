@@ -1,6 +1,6 @@
 # Stateful Replay-Window, Nonce-Misuse, and Cipher-Downgrade Defense for Encrypted Datagram Transport
 
-**Author**: RMNO21 (`tondroraman83@gmail.com`)  
+**Author**: Raman Tondro (RMNO21) (`tondroraman83@gmail.com`)  
 **Target Submission**: IEEE S&P / ACM CCS Workshop on Network & Transport Security  
 
 ---

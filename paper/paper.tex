@@ -3,13 +3,14 @@
 \usepackage{cite}
 \usepackage{amsmath,amssymb,amsfonts}
 \usepackage{booktabs}
+\usepackage{graphicx}
 \usepackage{url}
 
 \begin{document}
 
 \title{Stateful Replay-Window, Nonce-Misuse, and Cipher-Downgrade Defense for Encrypted Datagram Transport}
 
-\author{\IEEEauthorblockN{RMNO21}
+\author{\IEEEauthorblockN{Raman Tondro}
 \IEEEauthorblockA{\textit{Network \& Cryptographic Systems Security} \\
 tondroraman83@gmail.com}
 }
@@ -45,7 +46,7 @@ For multiplexed peers, \texttt{MultiPeerSessionTable} prepends a 4-byte Connecti
 
 For ephemeral key agreement and key evolution, \texttt{X25519KeyExchange} implements Curve25519 (RFC 7748~\cite{langley2016curve}) with explicit bit-255 masking against canonical and non-canonical small-subgroup points plus constant-time all-zero shared-secret rejection (\texttt{LOW\_ORDER\_KEY\_REJECTED}). \texttt{RatchetEpochSchedule} advances a one-way HKDF-SHA256 chaining key $CK_e$ per epoch and deletes retired epoch material beyond \texttt{grace\_epochs} (\texttt{FORWARD\_SECRECY\_KEY\_PURGED}). Periodically, \texttt{PcsRekeyManager} mixes fresh X25519 Diffie-Hellman secrets via HKDF-Extract:
 \begin{equation}
-CK_{e+1}' = \text{HKDF-Extract}(\text{salt}=CK_e,\ \text{ikm}=X25519(\text{sk}_{\text{local}}', \text{pk}_{\text{peer}}'))
+\resizebox{0.96\columnwidth}{!}{$CK_{e+1}' = \text{HKDF-Extract}(\text{salt}=CK_e,\ \text{ikm}=X25519(\text{sk}_{\text{local}}', \text{pk}_{\text{peer}}'))$}
 \end{equation}
 restoring confidentiality against prior chaining-key compromise while enforcing session-ID, monotonic epoch, HMAC, and token-bucket rate guards prior to invoking Curve25519 scalar multiplication.
 
@@ -55,6 +56,7 @@ We formalize eight protocol invariants and verify them deterministically via \te
 \begin{table}[htbp]
 \caption{Formal Security Invariant Audit (1,381 Automated Trials)}
 \begin{center}
+\resizebox{\columnwidth}{!}{%
 \begin{tabular}{llcc}
 \toprule
 \textbf{ID} & \textbf{Invariant (RFC)} & \textbf{Trials} & \textbf{Result} \\
@@ -69,6 +71,7 @@ We formalize eight protocol invariants and verify them deterministically via \te
 \texttt{INV-8} & Pre-Crypto DoS Circuit Isolation & 200 & PASS (176/180) \\
 \bottomrule
 \end{tabular}
+}
 \label{tab:invariants}
 \end{center}
 \end{table}
@@ -81,6 +84,7 @@ Benchmarks executed on Linux \texttt{7.0.0-43-generic}, 16-core Intel Core Ultra
 \begin{table}[htbp]
 \caption{AEAD Quantile Latency \& 95\% CI Sweep (20 Trials $\times$ 250 Frames)}
 \begin{center}
+\resizebox{\columnwidth}{!}{%
 \begin{tabular}{llcccc}
 \toprule
 \textbf{Cipher} & \textbf{Size / Op} & \textbf{Mean (95\% CI)} & \textbf{P50 / P99} & \textbf{CV} & \textbf{MiB/s} \\
@@ -97,6 +101,7 @@ ChaCha20-P1305 & 1,400 B Open & 5.55 [5.50, 5.59] & 5.51 / 5.82 & 0.018 & 240.7 
 ChaCha20-P1305 & 16 KiB Open & 16.22 [16.02, 16.42] & 16.09 / 17.04 & 0.026 & 963.4 \\
 \bottomrule
 \end{tabular}
+}
 \label{tab:aead}
 \end{center}
 \end{table}
@@ -127,6 +132,7 @@ Over isolated kernel sockets at 1,400~B MTU with 20\% replays, single-peer throu
 \begin{table}[htbp]
 \caption{Multi-Peer Thread Contention Scaling (16 Peers, 4,000 Frames, 1,400 B)}
 \begin{center}
+\resizebox{\columnwidth}{!}{%
 \begin{tabular}{ccccc}
 \toprule
 \textbf{Threads ($w$)} & \textbf{Wall (ms)} & \textbf{Aggregate (fps / MiB/s)} & \textbf{P50 / P99 ($\mu$s)} & \textbf{P99/P50} \\
@@ -138,6 +144,7 @@ Over isolated kernel sockets at 1,400~B MTU with 20\% replays, single-peer throu
 16 & 69.32 & 57,705.0 / 77.04 & 8.99 / 67.45 & 7.50x \\
 \bottomrule
 \end{tabular}
+}
 \label{tab:scaling}
 \end{center}
 \end{table}
@@ -147,6 +154,7 @@ Table~\ref{tab:scaling} quantifies lock-contention scaling across $w \in \{1,2,4
 \begin{table}[htbp]
 \caption{X25519 Quantile Dispersion, PCS Amortization \& Rekey Flood Defense}
 \begin{center}
+\resizebox{\columnwidth}{!}{%
 \begin{tabular}{lcc}
 \toprule
 \textbf{Operation / Workload} & \textbf{Mean (95\% CI) / P99} & \textbf{CV / Overhead} \\
@@ -160,6 +168,7 @@ PCS Amortized ($R=10^3$, AES-GCM) & 4.07~$\mu$s/pkt & +1.75\% (328.0 MiB/s) \\
 PCS Amortized ($R=10^4$, AES-GCM) & 4.01~$\mu$s/pkt & +0.18\% (333.2 MiB/s) \\
 \bottomrule
 \end{tabular}
+}
 \label{tab:x25519}
 \end{center}
 \end{table}
