@@ -25,13 +25,29 @@ We consider an active network and partial-memory adversary $\mathcal{A}$ capable
 5. **Snapshot State Compromise**: Capturing the receiver's active chaining key $CK_e$ and cached epoch keys at epoch $e$.
 
 ### 1.2 Contributions
-**AEAD-TransportGuard** implements and evaluates a dual adversarial architecture:
-- **`red_engine` (Adversarial & Variance Harness)**: Synthesizes reproducible replay floods, Gaussian reorder-jitter streams, forged window-shift probes, full-frame bit-flip mutations, downgrade/UKS/torsion handshakes, FS/PCS state-compromise audits, 85% rekey floods, isolated `AF_UNIX`/`127.0.0.1` UDP stress tests, and multi-trial quantile dispersion sweeps.
-- **`blue_engine` (Stateful Defense & Proof Auditor)**: Implements `EpochKeySchedule` and `AeadRecordCodec` (RFC 8439 / RFC 5116), `SlidingReplayWindow` (RFC 6347), `TranscriptDowngradeValidator` (RFC 8446), `MultiPeerSessionTable` (RFC 9146 Connection IDs, LRU eviction, invalid-tag circuit breakers), `X25519KeyExchange` / `RatchetEpochSchedule` / `PcsRekeyManager` (RFC 7748 FS + PCS), and `SecurityProofAuditor` verifying eight formal protocol invariants.
+**AEAD-TransportGuard** makes four contributions across its adversarial stress harness (`red_engine`) and stateful defense datapath (`blue_engine`):
+1. **Dual-Stage Pre-Crypto Admission Ordering**: Executes $O(1)$ non-mutating bitmask checks, epoch-skew bounds, and per-peer invalid-tag circuit breaking prior to OpenSSL AEAD decryption, while deferring replay-window commits until after tag authentication succeeds; enforces session-ID, monotonic epoch, HMAC, and token-bucket rate guards prior to Curve25519 scalar multiplication.
+2. **Unified Cryptographic Framing & FS/PCS Ratcheting**: Binds a 4-byte Connection ID (RFC 9146) and 14-byte record header as AEAD Associated Data, constructs collision-free 96-bit XOR-IV nonces (RFC 9000 Section 5.3), verifies RFC 8446 Section 4.1.3 downgrade sentinels, and pairs one-way HKDF-SHA256 epoch key purging with an ephemeral X25519 PCS ratchet guarded against RFC 7748 small-subgroup torsion points.
+3. **Game-Based Security Arguments & Automated Invariant Audit**: Provides reductionist security arguments for nonce injectivity, window-shift immunity, cross-session isolation, FS, PCS, and DoS isolation, complemented by a deterministic 8-invariant property-based verification suite (`INV-1` through `INV-8`, 1,381 trials).
+4. **Empirical Systems Characterization**: Evaluates 20-trial quantile sweeps, Gaussian reorder-jitter channels, isolated `AF_UNIX` and loopback UDP sockets, multi-thread lock-contention sweeps, and state-compromise audits, explaining hardware AES-NI speedups, $2\sqrt{2}\sigma$ reorder bounds, and Python `RLock` tail amplification.
 
 ---
 
-## 2. Protocol Design & Security Architecture
+## 2. Related Work
+
+| Protocol / System | Pre-AEAD Replay | Post-Auth Commit | CID HKDF Binding | Downgrade Sentinel | X25519 Torsion Check | FS Key Purge | PCS Ratchet | Pre-Crypto DoS Guard |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| IPsec ESP (RFC 4303 / 6479) | Yes | Yes | SPI-only | IKEv2-only | Optional | IKEv2 Rekey | IKEv2 DH | No |
+| DTLS 1.2 + CID (RFC 6347 / 9146) | Yes | Yes | No (Routing) | No | Optional | No | No | Cookie-only |
+| DTLS 1.3 (RFC 9147) | Yes | Yes | Yes | Yes | Yes | KeyUpdate | No (Sym-only) | Retry Cookie |
+| QUIC (RFC 9000 / 9001) | Yes | Yes | Yes | Yes | Yes | KeyUpdate | No (Sym-only) | 3x Amp. Limit |
+| WireGuard (Noise\_IK) | Yes | Yes | Index-only | N/A (Fixed) | Yes | Session Timer | Periodic DH | Cookie Reply |
+| Signal Double Ratchet | Msg-Key Map | Yes | No (Stream) | N/A | Yes | Yes | Yes | No (Server-relayed) |
+| **AEAD-TransportGuard** | **Yes ($O(1)$)** | **Yes** | **Yes (RFC 9146)** | **Yes (RFC 8446)** | **Yes (Bit-255 + All-0)** | **Yes (Grace-TTL)** | **Yes (X25519)** | **Yes (Tag + ECDH)** |
+
+---
+
+## 3. System and Protocol Design
 
 ### 2.1 Binary Framing & 96-Bit XOR-IV Nonces
 Each encrypted datagram carries a 14-byte big-endian record header (`version || cipher_id || epoch || seq_num`, packed via `!HHHQ`) passed verbatim as AEAD Associated Data (AAD). Any single-bit modification to the header invalidates the 16-byte authentication tag. Following RFC 9000 Section 5.3, each epoch derives a 256-bit AEAD key and a 96-bit `static_iv` using HKDF-SHA256 (RFC 5869). Every packet nonce is computed deterministically:
@@ -61,9 +77,9 @@ Because $X25519(\cdot)$ injects fresh ephemeral Diffie-Hellman entropy unknown t
 
 ---
 
-## 3. Formal Security Invariants & Proof Audit
+## 4. Security Analysis: Game-Based Arguments & Automated Verification
 
-We formalize eight core invariants and verify them deterministically through `SecurityProofAuditor.run_full_audit()`, spanning 1,381 automated adversarial and property checks.
+We separate our security analysis into game-based reductionist arguments (establishing why the protocol primitives satisfy replay soundness, nonce injectivity, cross-session isolation, FS, PCS, and DoS bounds under standard cryptographic assumptions) and deterministic property-based automated verification (`SecurityProofAuditor.run_full_audit()`), spanning 1,381 adversarial trials. We emphasize that the automated suite consists of deterministic property-based software tests rather than mechanized theorem-prover proofs.
 
 | ID | Security Invariant | RFC Grounding | Proof Basis & Mechanism | Audited Trials | Outcome |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -82,12 +98,12 @@ We formalize eight core invariants and verify them deterministically through `Se
 
 ---
 
-## 4. Empirical Evaluation
+## 5. Implementation, Experimental Setup & Empirical Evaluation
 
-### 4.1 Testbed & Isolation Protocol
-All benchmarks executed on Linux `7.0.0-43-generic` (16-core Intel Core Ultra 9 285H, Python 3.14.4, `cryptography` OpenSSL C bindings). Kernel socket experiments used strictly isolated `AF_UNIX` `SOCK_DGRAM` socketpairs and `127.0.0.1` loopback UDP sockets without modifying host external interfaces. Multi-trial variance statistics compute nonparametric quantiles (P50, IQR, P95, P99), coefficient of variation (CV), tail-amplification ratio ($\text{P99}/\text{P50}$), and two-sided Student-$t$ 95% confidence intervals ($df = 19$, $t_{0.975,19} = 2.0930$).
+### 5.1 Testbed, Isolation & Python/GIL vs. OpenSSL C Execution
+In CPython, OpenSSL C bindings release the Global Interpreter Lock (GIL) during bulk symmetric encryption, decryption, and Curve25519 scalar multiplication, whereas per-frame wrapper operations (header unpacking, dataclass allocation, and acquiring the shared `threading.RLock` on the `OrderedDict` session table) execute under the GIL. All benchmarks executed on Linux `7.0.0-43-generic` (16-core Intel Core Ultra 9 285H, Python 3.14.4, `cryptography` OpenSSL C bindings). Kernel socket experiments used strictly isolated `AF_UNIX` `SOCK_DGRAM` socketpairs and `127.0.0.1` loopback UDP sockets without modifying host external interfaces. Multi-trial variance statistics compute nonparametric quantiles (P50, IQR, P95, P99), coefficient of variation (CV), tail-amplification ratio ($\text{P99}/\text{P50}$), and two-sided Student-$t$ 95% confidence intervals ($df = 19$, $t_{0.975,19} = 2.0930$).
 
-### 4.2 AEAD Quantile Latency, Throughput & 95% Confidence Intervals
+### 5.2 AEAD Quantile Latency, Throughput & 95% Confidence Intervals
 
 | Cipher Suite | Payload | Op | Mean ($\mu$s) | 95% CI ($\mu$s) | P50 / IQR ($\mu$s) | P99 ($\mu$s) | CV | Throughput (MiB/s) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -157,11 +173,11 @@ In the state-compromise audit (200 frames/epoch across both ciphers), capturing 
 
 ---
 
-## 5. Limitations & Architectural Implications
+## 6. Discussion, Deployment & Threats to Validity
 
-Our thread-scaling audit exposes a concrete systems constraint: protecting a global `OrderedDict` session table with a single Python `RLock` creates severe tail amplification (7.50x at $w=16$) even though OpenSSL C primitives release the GIL for bulk payload encryption. Production datagram gateways should partition `MultiPeerSessionTable` across $N$ independent shards indexed by `session_id % N` (or RSS/SO_REUSEPORT flow affinity), eliminating cross-thread lock contention and confining LRU updates to thread-local session maps. Similarly, while `TokenBucketLimiter` isolates forged-tag and rekey floods on a per-peer basis, an adversary rotating spoofed source `session_id` headers must be bounded by `max_sessions` LRU/strict capacity limits combined with stateless Cookie/Retry challenges prior to session allocation.
+Our thread-scaling audit exposes a concrete systems constraint: protecting a global `OrderedDict` session table with a single Python `RLock` creates severe tail amplification (7.50x at $w=16$) even though OpenSSL C primitives release the GIL for bulk payload encryption. Production datagram gateways should partition `MultiPeerSessionTable` across $N$ independent shards indexed by `session_id % N` (or RSS/`SO_REUSEPORT` flow affinity), eliminating cross-thread lock contention and confining LRU updates to thread-local session maps. Deployments over cellular or congested WAN links should configure $W \ge 128$ (or $W = 256$) and `grace_epochs >= 1` so delayed packets arriving near epoch transitions decrypt cleanly before retired keys are purged. Similarly, while `TokenBucketLimiter` isolates forged-tag and rekey floods on a per-peer basis, an adversary rotating spoofed source `session_id` headers must be bounded by `max_sessions` LRU/strict capacity limits combined with stateless Cookie/Retry challenges prior to session allocation. Finally, threats to validity include evaluating over isolated `AF_UNIX` and `127.0.0.1` loopback channels rather than WAN NICs, Python wrapper overhead on 64 B frames, and i.i.d. Gaussian jitter modeling rather than Markovian burst-reordering traces.
 
 ---
 
-## 6. Conclusion
+## 7. Conclusion
 Ordering pre-AEAD $O(1)$ bitmask admission checks before OpenSSL decryption and deferring window commits until after tag verification eliminates replay CPU exhaustion and window-shift denial of service simultaneously. Extending the datagram pipeline with Connection-ID HKDF domain separation, $W \ge 128$ reorder windows, invalid-tag circuit breakers, RFC 7748 subgroup confinement, and pre-ECDH-guarded X25519 PCS ratcheting satisfies all eight formal protocol invariants and recovers confidentiality after chaining-key compromise at +0.14% to +0.18% amortized overhead per 10,000 packets.
