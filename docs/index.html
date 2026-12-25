@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stateful Replay-Window, Nonce-Misuse, and Cipher-Downgrade Defense for Encrypted Datagram Transport</title>
+  <meta name="description" content="Encrypted datagram protocols rely on Authenticated Encryption with Associated Data (AEAD) ciphers such as ChaCha20-Poly1305 (RFC 8439) and AES-256-GCM (RFC 5116). Without strict admission ordering and forward-secure key evolution, datagram receivers suffer four structural failure modes: CPU amplific">
+  <meta name="citation_title" content="Stateful Replay-Window, Nonce-Misuse, and Cipher-Downgrade Defense for Encrypted Datagram Transport">
+  <meta name="citation_author" content="Tondro, Raman">
+  <meta name="citation_publication_date" content="2026/12/06">
+  <meta name="citation_pdf_url" content="https://raw.githubusercontent.com/RMNO21/aead-transport-guard/main/paper/paper.pdf">
+  <meta name="citation_keywords" content="AEAD; ChaCha20-Poly1305; AES-GCM; Anti-Replay Window; HKDF; X25519; Post-Compromise Security; Forward Secrecy; Connection ID; Datagram Security">
+  <style>
+    body {
+      font-family: Georgia, "Times New Roman", serif;
+      max-width: 780px;
+      margin: 2.5rem auto;
+      padding: 0 1.25rem;
+      line-height: 1.62;
+      color: #1f2328;
+      background: #ffffff;
+    }
+    h1 { font-size: 1.6rem; line-height: 1.3; margin-bottom: 0.4rem; }
+    .meta { color: #57606a; font-size: 0.95rem; margin-bottom: 1.5rem; }
+    .links a {
+      display: inline-block;
+      margin-right: 0.75rem;
+      margin-bottom: 0.5rem;
+      padding: 0.35rem 0.75rem;
+      border: 1px solid #d0d7de;
+      border-radius: 4px;
+      color: #0969da;
+      text-decoration: none;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 0.88rem;
+    }
+    .links a:hover { background: #f6f8fa; }
+    h2 { font-size: 1.15rem; margin-top: 1.8rem; border-bottom: 1px solid #eaeef2; padding-bottom: 0.25rem; }
+    pre {
+      background: #f6f8fa;
+      border: 1px solid #d0d7de;
+      border-radius: 4px;
+      padding: 0.85rem;
+      overflow-x: auto;
+      font-size: 0.84rem;
+      line-height: 1.45;
+    }
+    footer { margin-top: 2.5rem; font-size: 0.85rem; color: #57606a; border-top: 1px solid #eaeef2; padding-top: 0.75rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Stateful Replay-Window, Nonce-Misuse, and Cipher-Downgrade Defense for Encrypted Datagram Transport</h1>
+    <p class="meta">Raman Tondro &middot; Version 1.0.0 &middot; 2026-12-06 &middot; Apache-2.0 License</p>
+    <div class="links">
+      <a href="https://raw.githubusercontent.com/RMNO21/aead-transport-guard/main/paper/paper.pdf">PDF Preprint</a>
+      <a href="https://github.com/RMNO21/aead-transport-guard">Source Code &amp; Benchmarks</a>
+      <a href="https://github.com/RMNO21/aead-transport-guard/releases/tag/v1.0.0">Release v1.0.0</a>
+    </div>
+  </header>
+
+  <section>
+    <h2>Abstract</h2>
+    <p>Encrypted datagram protocols rely on Authenticated Encryption with Associated Data (AEAD) ciphers such as ChaCha20-Poly1305 (RFC 8439) and AES-256-GCM (RFC 5116). Without strict admission ordering and forward-secure key evolution, datagram receivers suffer four structural failure modes: CPU amplification under replay floods, silent window-shift denial of service from forged sequence jumps, nonce-collision or downgrade hazards, and permanent session exposure after chaining-key leakage. We present AEAD-TransportGuard, pairing a pre-AEAD O(1) bitmask replay filter (RFC 6347) and post-authentication window commits with HKDF-SHA256 epoch rotation (RFC 5869), RFC 8446 downgrade sentinel verification, Connection-ID (RFC 9146) multi-peer isolation, and an ephemeral X25519 Post-Compromise Security (PCS) ratchet enforcing RFC 7748 subgroup validation. Across a deterministic 8-invariant property audit (1,381 adversarial trials), all invariants verify with zero violations. On a 16-core Intel Core Ultra 9 285H Linux host, 20-trial quantile sweeps at 1,400 B MTU establish AES-256-GCM seal latency at 3.96 μs (95% CI [3.87, 4.05] μs, CV 0.049, 337.6 MiB/s) and ChaCha20-Poly1305 at 4.94 μs (95% CI [4.86, 5.03] μs, CV 0.037, 270.0 MiB/s), peaking at 1,664.5 MiB/s for 16 KiB AES-256-GCM decryption. Pre-AEAD filtering cuts 16 KiB 80%-replay CPU time by 54.0% to 65.2%, windows with W &gt;= 128 preserve 100% of reordered traffic under sigma = 24 jitter (vs.\ 16.42% false drops at W=64), invalid-tag circuit breaking cuts forged flood wall time by 60.2%, and pre-ECDH filtering saves 78.9% CPU under 85% rekey floods while amortizing PCS rekeying to +0.18% per 10,000 packets.</p>
+    <p><strong>Keywords:</strong> AEAD, ChaCha20-Poly1305, AES-GCM, Anti-Replay Window, HKDF, X25519, Post-Compromise Security, Forward Secrecy, Connection ID, Datagram Security</p>
+  </section>
+
+  <section>
+    <h2>BibTeX Citation</h2>
+    <pre>@misc{tondro2026aead,
+  author = {Tondro, Raman},
+  title = {Stateful Replay-Window, Nonce-Misuse, and Cipher-Downgrade Defense for Encrypted Datagram Transport},
+  year = {2026},
+  note = {Preprint, version 1.0.0},
+  url = {https://github.com/RMNO21/aead-transport-guard}
+}</pre>
+  </section>
+
+  <footer>
+    <p>Contact: <a href="mailto:tondroraman83@gmail.com">tondroraman83@gmail.com</a> &middot; <a href="https://github.com/RMNO21">github.com/RMNO21</a></p>
+  </footer>
+</body>
+</html>
